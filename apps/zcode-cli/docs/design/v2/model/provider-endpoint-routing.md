@@ -44,6 +44,43 @@ bootstrap process registry（endpoint origin + network policy）
 请求期 apiKeyId 仍只来自账号 owner，普通请求不因版本装配产生额外等待。
 桌面 continuous 与手机 replayable 继续进入原有 CLI，不增加 runtime、队列或协议字段。
 
+### 代理池绑定与真实请求出口
+
+代理绑定由当前 Host 的 ProxyPoolService 统一管理；每个请求 attempt 在选定账号后读取最新
+`api.proxy`，经私有 runtime headers 响应的 `requestAuth.proxyBinding` 送到 Agent。
+`undefined` 兼容旧 Host（沿用模型快照），`null` 明确取消绑定，非空值是本次绑定快照。
+普通 API provider 也需要刷新出口，以便旧会话新增/取消绑定立即作用于下一次请求。
+代理 URL 和鉴权只存在私有请求材料中，不进入模型输入、usage、错误文案或日志。
+
+```text
+settings UI / agent tool -> Host ProxyPoolService 串行读改写 -> provider effective config
+请求 attempt -> 账号 owner 选择 accountRef -> 同账号凭据 + 最新 proxyBinding
+  -> SDK/profile -> request security -> endpoint rewrite -> pool transport -> global/direct
+  -> invocation 独有的实际出口回报 -> usage providerMetadata -> desktop/mobile 使用详情
+```
+
+- `connectionId` 是本次凭据 owner 的账号身份；显式选择 B 时不得回退 A 的 token/user_info/PAT。
+  family 的 Start/Individual/Team 共享绑定身份；个人套餐换证的身份与拒绝指纹参数不得混位。
+- 已绑定账号优先于 provider 级轮询；池命中 noProxy 时裸直连，未绑定/停用按既有路由策略跟随
+  全局。端点改写先于选路，CA 配置和 OpenCode helper 不得绕过用户的池/全局代理。
+- 非严格池只在能证明请求尚未发送时允许回退直连。代理已转发 POST 但响应中断不能再自动
+  直发一遍。取消不触发回退；destroy 引发的异步 error 必须被消费，不能成为未捕获异常。
+- `ModelInvocationContext.reportResolvedEgress` 回报 `pool / direct / inherit`，pool 只附带 id/name。
+  获得实际传输结果后才确认路由；仅有配置候选不能记成已经走池。失败无回报表示未记录。
+  单次调用 owner 收集账号与出口，按 trace/span/provider/model 隔离、结算后释放；不能使用
+  runtime 上一次的粘性字段。用户取消、重试、title/compact 与主请求并发不得互相串写。
+- usage 可选 `proxyRoute` 区分池、裸直连和跟随全局；旧数据无该字段时显示已有名称或“未记录”，
+  不把空值当成已确认的直连/跟随全局。desktop continuous/mobile replayable 读取同一持久化投影。
+- 同一 Host 服务实例的池增删改、绑定读改写和 read-repair 共用串行入口；网络测试不占队列。
+  删除/停用与绑定提交不得把旧池重新写回。多账号并发更新不能互相覆盖。
+- family 成员按稳定顺序读写，持久化的首个显式绑定（含 null 清除标记）是恢复依据；读取检查
+  全部成员并修复分叉，保存部分失败须向调用者报告，重试/重启后不能静默显示全族已一致。
+
+验收使用假凭据与 loopback HTTP 代理：账号 A/B、provider 双池轮询、全局优先级、noProxy、
+热绑定/解绑、严格失败、非严格建连失败回退、转发后断线不重复 POST、取消不崩溃；另覆盖
+账号族 A 激活/B 指定、并发保存不丢更新、删池竞态、family 部分保存/清除失败恢复，以及请求级
+usage 不串账号/代理。真实用户配置与账号不作为回归夹具。
+
 ### 动态实现
 
 XCode CLI 在模型请求发生时按需读取：

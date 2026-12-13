@@ -1,6 +1,6 @@
 import type { RequestVerificationReason } from "@zcode/shared";
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { ZCodeProviderAccountAccess } from "@zcode/shared";
+import type { ZCodeProviderAccountAccess, ProviderProxyBinding } from "@zcode/shared";
 import type { ModelApiCallObservation } from "../telemetry/index.js";
 import type { TraceContext } from "../tracing/tracer.js";
 import type {
@@ -8,6 +8,7 @@ import type {
   ModelRequestSessionType,
   ModelRetryBudget,
   ModelStatusSink,
+  ModelAnomalyGuardMarker,
   ModelStreamRecoveryStatus,
 } from "./index.js";
 
@@ -60,7 +61,16 @@ export function isModelRequestSessionFeature(value: unknown): value is ModelRequ
  * 它不属于业务 ModelRequest，也不允许普通调用方据此改变 Provider 或模型身份。
  * Runtime 只在统一模型调用边界设置，Adapter 在同一异步调用链内读取。
  */
+export interface ModelResolvedEgress {
+  /** 实际传输结果；inherit 表示交给全局网络策略，不能据此断言为直连。 */
+  kind: "pool" | "direct" | "inherit";
+  proxyPoolId?: string;
+  proxyDisplayName?: string;
+}
+
 export interface ModelInvocationContext {
+  /** 当前调用专属出口回报；不含代理 URL、用户名或密码。 */
+  reportResolvedEgress?: (egress: ModelResolvedEgress) => void;
   metadata?: Record<string, unknown>;
   modelCall?: ModelApiCallObservation;
   modelRequestSessionType?: ModelRequestSessionType;
@@ -77,6 +87,8 @@ export interface ModelInvocationContext {
   traceContext?: TraceContext;
   streamIdleTimeoutRetryNumber?: number;
   streamRecovery?: ModelStreamRecoveryStatus;
+  /** 模型异常兜底触发的请求标记；adapter 写入 `x-zcode-anomaly-guard`，不进 provider 请求体。 */
+  anomalyGuardMarkers?: readonly ModelAnomalyGuardMarker[];
   preserveProviderStreamBoundaries?: boolean;
   refreshRuntimeHeadersBeforeAttempt?: (input: {
     accountAccess?: ZCodeProviderAccountAccess;
@@ -100,6 +112,14 @@ export interface ModelRequestAuth {
   apiKey?: string;
   apiKeyId?: string;
   headers?: Record<string, string>;
+  /**
+   * fork：Host 下发的官方 UA（版本为官方平台最新版本，只有 Host 联网刷新）。
+   * 仅当本次请求的端点已锁定官方 UA（Start Plan / 官方网关）时采用，不进 headers，
+   * 避免与账号材料里的自定义 UA 混在一起；其它端点忽略它。
+   */
+  sourceUserAgent?: string;
+  /** Host 本次请求的绑定快照；null 明确取消旧绑定，undefined 保持模型原快照。不得记录敏感代理地址。 */
+  proxyBinding?: ProviderProxyBinding | null;
   /** fork（账号轮换）：本次请求命中的账号连接 id。 */
   connectionId?: string;
   /** fork（账号轮换）：账号展示名（使用详情归因）。 */
@@ -113,6 +133,11 @@ export interface ModelRequestAuth {
     enabled: boolean;
     statusCodes: readonly number[];
     providerCodes?: readonly string[];
+    /**
+     * fork（Key 池）：5xx 与没有 HTTP 状态码的网络类失败也换号（对齐 9router 的瞬时冷却）。
+     * 每把 Key 可以绑不同的代理，线路故障是 Key 级的；其余 4xx 是请求自身的问题，不换。
+     */
+    transient?: boolean;
   };
 }
 

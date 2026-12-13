@@ -108,8 +108,8 @@
 | latest 输入是 `/goal ...` → 点击统一 Edit → 修改后提交                       | 仍按 goal intent 重放，更新 target/iteration；不能退化成普通文本，也不额外生成 goal marker                            | 来源：PV4-12、PV4-13；已计划                    |
 | latest 输入已被一次或多次 compact summary 覆盖 → Edit 并提交                 | 在原 session 做 append-only branch cut；旧记录保留但退出 active projection，失效的 compact 派生状态不再进入模型上下文 | 来源：PV4-11、PV4-19；已覆盖                    |
 | 被 compact 覆盖的 latest 输入带附件 → Edit 文本并保留附件提交                | 重放完整附件 intent；不重新读取 workspace、不丢附件、不创建 child                                                     | 来源：PV4-18；已覆盖                            |
-| latest turn 有安全文件 checkpoint → 选择“对话 + 文件重置”                    | 倒序恢复文件、裁剪对话并在原 session 重发；不创建 child，也不出现中间 workspace-only 成功态                           | 来源：PV4-21；已覆盖                            |
-| 文件已被外部修改或 checkpoint 不安全 → 尝试组合重置 → 选择“仅重置对话并发送” | 第一次操作结构化阻止且文件/对话不变；降级操作使用新 commandId，只重置对话并重发                                       | 来源：PV4-22；部分覆盖                          |
+| latest turn 有安全文件 checkpoint → 勾选「同时重置文件」→ 发送                             | 勾选时文件不变；发送才倒序恢复文件、裁剪对话并在原 session 重发；不创建 child，也不出现中间 workspace-only 成功态     | 来源：PV4-21；已覆盖                            |
+| 文件已被外部修改 → 勾选后发送 → 关闭冲突弹窗 → 再次发送 → 选「仅重置对话并发送」 | 关闭不重发且保留勾选，再次预检仍被阻止；只有显式降级才重发，外部文件保持不变 | 来源：PV4-22；部分覆盖 |
 | 被裁 turn 启动了 background Bash/subagent → Edit latest 输入                 | 先取消该 turn 的可取消后台工作；取消无法确认则整体失败；迟到 completion 不得进入新 branch、queue、UI 或模型上下文     | 来源：PV4-23；已覆盖                            |
 
 ## 6. Compact
@@ -185,7 +185,8 @@
 | active goal continuation 启动 background Agent → goal 准备 verifier               | background task 仍运行时不发 verifier 请求；通知被父会话消费后才继续 verifier                                                  | 来源：BG03；已覆盖       |
 | background Agent 正在执行本地工具 → 父模型调用 `SendMessage`                      | 消息投递到正确 child；child 工具结束后的下一次模型请求包含 coordinator message                                                 | 来源：BG07；已覆盖       |
 | child 收到 coordinator message → 调用 `RespondToCoordinator` 并继续自己的工具工作 | 回复经父 runtime command queue 合流或唤醒父会话，provider 请求含 subagent message；UI 不显示真实用户气泡，child 继续并最终完成 | 来源：BG25；已覆盖       |
-| background subagent 内部又启动 background Bash → child 首轮结束 → Bash 后完成     | 只做 child runtime cleanup；不再驱动 child 模型、不改写父 Agent 输出、不重复通知父会话                                         | 来源：BG06；已覆盖       |
+| background subagent 内部又启动 background Bash → child 首轮结束 → Bash 后完成     | 先通知 parent“在等自己的后台工作”，Agent 行显示「等待后台任务」；Bash 结束后 child 开始新的一轮，再通知 parent 最终结果（同一个 task-id） | 来源：BG06；已覆盖       |
+| background subagent 在等自己的 background Bash（parked）→ 用户点击 Stop           | parent 收到 stopped notification；child 的 background Bash 一并停止；running 控件消失，main 仍可输入                            | 来源：BG48；已覆盖       |
 | background Agent 运行中 → 用户在统一后台控制入口点击 Stop                         | child runtime 中止，父会话收到 stopped notification；running 控件消失，主会话仍可输入                                          | 来源：BG09；已覆盖       |
 | background Agent 运行中 → 模型调用 `TaskStop`                                     | 使用同一 runtime dispatcher 停止任务；tool result 与 stopped notification 同源，不绕过命令队列                                 | 来源：BG10；已覆盖       |
 | child 内触发 `AskUserQuestion` → 用户在父 task 回答                               | 问答卡出现在父 task 并标记 subagent 来源；答案进入 child 下一次请求，child 完成后父 continuation 正常收口                      | 来源：T01；已覆盖        |
@@ -215,10 +216,10 @@
 | background Agent 的 child provider 请求以 429 失败 → 查看错误并切换 task 后返回 | Agent 卡显示 failed；摘要和 hover 保留 provider 原始错误，恢复后仍是 failed + error，父会话回 idle | 来源：BG26；已覆盖                                 |
 | 三个 background Agent 依次失败、完成、失败，通知同批回传 → 查看卡片并切回 task  | 两张失败卡都为失败且只显示自己的原因，完成卡为完成；恢复后不变                                     | 来源：BG26；已覆盖                                 |
 | background Agent/Bash idle wake 形成独立结果 turn → 刷新                        | 使用结构化任务标题完整展示总结，刷新后标题保持；active-loop 合流不额外插标题                       | 来源：BG27、BG28；部分覆盖                         |
-| Composer 较宽，只有 Bash、只有 Subagent 或两者都在运行 → hover/click 后台入口   | 图标、数量和 tooltip 按类型展示；点击直接展开 Status panel 对应区块，不聚合其它 session/workspace  | 来源：BG29；已覆盖                                 |
-| 后台任务从 running 依次完成或失败                                               | 只统计 `status=running`；某类型归零就移除该类型，最后一个 running 结束后入口立即消失               | 来源：BG30；已覆盖                                 |
-| Composer 宽度不超过 480px、存在后台任务 → 点击合并入口                          | 显示 Activity + 总数，Status panel 以 overlay 展开；不产生横向溢出或桌面 inline offset             | 来源：BG31；部分覆盖，手机 replayable 仍需独立验证 |
-| 同时存在 Goal/Todo/Git 主状态和后台活动 → 查看收起胶囊                          | 有主状态时只显示最高优先级主状态；没有主状态时才用 Bash/Subagent/混合活动作兜底                    | 来源：BG32；已覆盖                                 |
+| 【历史路径，已退役】Composer 较宽，只有 Bash、只有 Subagent 或两者都在运行 → hover/click 后台入口 | 图标、数量和 tooltip 按类型展示；点击直接展开 Status panel 对应区块，不聚合其它 session/workspace  | 旧面板路径不计入当前覆盖；Activity 胶囊保留本批结束结果至下次成功输入，并通过浮层目录入口查看历史。见状态胶囊规格。 |
+| 【历史路径，已退役】后台任务从 running 依次完成或失败                                             | 只统计 `status=running`；某类型归零就移除该类型，最后一个 running 结束后入口立即消失               | 旧面板路径不计入当前覆盖；Activity 胶囊保留本批结束结果至下次成功输入，并通过浮层目录入口查看历史。见状态胶囊规格。 |
+| 【历史路径，已退役】Composer 宽度不超过 480px、存在后台任务 → 点击合并入口                        | 显示 Activity + 总数，Status panel 以 overlay 展开；不产生横向溢出或桌面 inline offset             | 旧面板路径不计入当前覆盖；Activity 胶囊保留本批结束结果至下次成功输入，并通过浮层目录入口查看历史。见状态胶囊规格。 |
+| 【历史路径，已退役】同时存在 Goal/Todo/Git 主状态和后台活动 → 查看收起胶囊                        | 有主状态时只显示最高优先级主状态；没有主状态时才用 Bash/Subagent/混合活动作兜底                    | 旧面板路径不计入当前覆盖；Activity 胶囊保留本批结束结果至下次成功输入，并通过浮层目录入口查看历史。见状态胶囊规格。 |
 
 ### 8.4 子会话详情与目录
 
@@ -236,7 +237,7 @@
 | Status panel 中 foreground/background subagent 有 child id → 点击 Running 行；再点击原 Stop | 复用同一 child 详情请求且不重复建 tab；详情动作不改变 Stop 仍只取消任务；Bash/无 child id 项无详情入口 | 来源：SAT12；部分覆盖                                               |
 | child 当前有 `control.lastError` → 打开只读详情                                             | 显示可读、可复制的紧凑错误 notice，不新增 timeline error row                                           | 来源：SAT13；已覆盖                                                 |
 | 打开“智能体”目录 → 查看 running 和 ended → 连续点击“再显示 20 个”                           | running 全量显示；ended 最新优先、每页 20 条、无重复遗漏                                               | 来源：SAT15、SAT16；已覆盖                                          |
-| Status panel 展开 → 收起/展开“智能体” → 点击“已结束 · N”                                    | mini 只统计 running；expanded 把 running 和 ended 入口放在同一“智能体”分组，点击 ended 打开或复用目录  | 来源：SAT17、SAT18；已覆盖                                          |
+| 【历史路径，已退役】Status panel 展开 → 收起/展开“智能体” → 点击“已结束 · N”                | mini 只统计 running；expanded 把 running 和 ended 入口放在同一“智能体”分组，点击 ended 打开或复用目录  | 旧面板路径不计入当前覆盖；Activity 胶囊保留本批结束结果至下次成功输入，并通过浮层目录入口查看历史。见状态胶囊规格。 |
 | 目录已加载多页并滚动 → running child 完成                                                   | 同一项移动到 ended 顶部并更新总数，已加载页和滚动位置不重置、不重复                                    | 来源：SAT19；已覆盖                                                 |
 | Edit/retry 移除了含 child 的旧分支                                                          | timeline、摘要和目录同步移除 child；详情 tab 自动关闭且不进入最近关闭                                  | 来源：SAT20；已覆盖                                                 |
 | compact 后仍引用旧 child；或从稳定 turn fork                                                | compact 不删除成员或关闭 tab；fork 只继承可靠 ended child 引用，不继承 running child                   | 来源：SAT21；部分覆盖                                               |
@@ -255,7 +256,7 @@
 | 操作路径                                                                | 结果预期                                                                                                               | 备注                                          |
 | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | 桌面 continuous 与手机 replayable 同时查看同一 session → 驱动到相同终态 | 两端中间帧可不同，但终态 projection 必须逐字段一致；慢手机或 gap 恢复不能影响桌面订阅                                  | 来源：PV4-01、PV4-02；产品 accepted，E2E 待补 |
-| 手机 `/remote` 对 latest turn 执行对话/文件重置                         | 命令经 shared-host attachment 在同一 runtime 执行；workspaceIdentity 和 remoteSessionId 贯穿，不新建独立 Agent/runtime | 来源：PV4-24；部分覆盖                        |
+| 手机 `/remote` 编辑最新消息 → 勾选「同时重置文件」→ 发送；有冲突时选择只重置对话 | 命令经 shared-host attachment 在同一 runtime 执行；workspaceIdentity 和 remoteSessionId 贯穿，不新建独立 Agent/runtime | 来源：PV4-24；部分覆盖                        |
 | 同一操作只改变 delivery profile，不改变产品终态                         | 不把 desktop/mobile 与每个 goal/fork/edit/compact 状态做全排列；用交付专项证明恢复，用业务 case 证明终态               | 剪枝：client mode 不是业务 guard 自由变量     |
 | queue 长度从 1、2 到 `3+`                                               | 只有边界展示和 FIFO 数量变化时展开；其它 queue 行为用 `0` 与 `>0` 代表，不复制所有长度组合                             | 剪枝：A03-A06 保留长度边界，其余场景折叠      |
 | fork 与每种模型、goal、queue 长度、tool 名、background 数量组合         | 分别用配置继承、goal 继承、queue 不复制、逻辑 tool turn 和 background 不复制代表；不做全笛卡尔积                       | 剪枝：FX01、FX03、FX08、FX09                  |

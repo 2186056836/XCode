@@ -1,5 +1,4 @@
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
-import { clearBrowserRecentVisitsForTask } from "@/store/browserRecentVisitsStore.js";
 
 import { forgetWorkspaceConversation } from "@/v4/workspaceConnectionRegistry.js";
 import type { IDisposable } from "@zcode/rpc";
@@ -51,6 +50,7 @@ import {
   openWorkflowActorSessionSidePane,
   openWorkflowWorkspaceSidePane,
   openWorkflowArtifactSidePane,
+  openAttachmentPreviewSidePane,
   activateDeveloperToolsSidePane,
   activateExtensionViewSidePane,
   moveAppScopedExtensionViewTabs,
@@ -67,6 +67,7 @@ import {
   BROWSER_USE_OPERATION_INDICATOR_DURATION_MS,
   openCodeViewerSidePane,
   openCodeViewerSidePanes,
+  markCodeViewerFocusRequestApplied,
   activateGitSidePane,
   getActiveSidePaneTab,
   getVisibleSidePaneTabs,
@@ -80,6 +81,7 @@ import {
   syncSubagentSessionSidePaneTabs,
   toggleBrowserSidePane,
   toggleGitSidePane,
+  shouldCloseGitSidePaneOnToggle,
   updateBrowserSidePaneTab,
   stampSidePaneTabsOwnership,
   type BrowserSidePaneMetadata,
@@ -94,6 +96,7 @@ import {
   type OpenScopedWorkflowRunDirectorySideTabRequest,
   type OpenScopedWorkflowActorSessionSideTabRequest,
   type OpenScopedWorkflowArtifactSideTabRequest,
+  type OpenScopedAttachmentPreviewSideTabRequest,
   type OpenScopedWorkflowWorkspaceSideTabRequest,
   type WorkspaceSidePaneState,
   type WorkspaceSidePaneTab,
@@ -821,6 +824,16 @@ export function useAppPanels(options: {
     [commitSidePaneState, routeOfficeViewerFile],
   );
 
+  // 文件链接定位执行后由预览回报，记到对应 tab 上；重新挂载、内容刷新不再重复定位（docs/ui/preview-pane.md）。
+  const handleCodeViewerFocusRequestApplied = useCallback(
+    (tabId: string, requestId: string) => {
+      const current = latestSidePaneMemoryRef.current.sidePaneState;
+      if (markCodeViewerFocusRequestApplied(current, tabId, requestId) === current) return;
+      commitSidePaneState((state) => markCodeViewerFocusRequestApplied(state, tabId, requestId));
+    },
+    [commitSidePaneState],
+  );
+
   const handleOpenCodeViewer = useCallback(
     (source: CodeViewerSource) => {
       const fallback = () => {
@@ -1196,7 +1209,9 @@ export function useAppPanels(options: {
   const handleToggleGit = useCallback(() => {
     commitOpenedSidePaneState((current) => {
       if (isOfficeMode && !current?.tabs.some((tab) => tab.type === "git")) return current;
-      const closingActiveGit = getActiveSidePaneTab(current)?.type === "git";
+      // 原先重复判断排除了显式 Review：标签已关闭，却再次展开并写错 owner 偏好。
+      // 和状态转换共用关闭判据，关闭路径不能执行 reveal。
+      const closingActiveGit = shouldCloseGitSidePaneOnToggle(current);
       const next = toggleGitSidePane(current);
       if (!closingActiveGit) {
         revealSidePaneForCurrentOwner();
@@ -1577,6 +1592,22 @@ export function useAppPanels(options: {
    * （状态帧体积，见 `workflowRunArtifactSummarySchema`）。缺席时这里补查一次 journal。
    * 查询失败、老 CLI 没有这条查询、产物根本没有出处，全部退回产物 tab —— 点击绝不落空。
    */
+  // 附件预览 tab（docs/ui/chat-file-attachments.md「附件预览落点」）：点击方只发出打开意图，
+  // 读取由 tab 组件负责；同身份 tab 已打开时只激活。
+  const handleOpenAttachmentPreview = useCallback(
+    (request: OpenScopedAttachmentPreviewSideTabRequest) => {
+      const workspaceKey = request.workspaceIdentity?.trim() || request.workspacePath;
+      revealSidePaneForCurrentOwner();
+      commitOpenedSidePaneState((current) =>
+        openAttachmentPreviewSidePane(current, { ...request, workspaceKey }),
+      );
+      logger.info(
+        `[App] 打开附件预览右侧 tab kind=${request.source.kind} mediaType=${request.mediaType} workspace=${workspaceKey}`,
+      );
+    },
+    [commitOpenedSidePaneState, revealSidePaneForCurrentOwner],
+  );
+
   const handleOpenWorkflowArtifact = useCallback(
     (request: OpenScopedWorkflowArtifactSideTabRequest) => {
       const workspaceKey = request.workspaceIdentity?.trim() || request.workspacePath;
@@ -1710,12 +1741,6 @@ export function useAppPanels(options: {
             workspaceIdentity: signal.workspaceIdentity,
           });
           for (const taskId of signal.taskIds) {
-            if (signal.permanentlyDeleted) {
-              clearBrowserRecentVisitsForTask(
-                signal.workspaceIdentity?.trim() || signal.workspacePath,
-                taskId,
-              );
-            }
             useZCodeSessionStore
               .getState()
               .removeTaskState(signal.workspacePath, taskId, signal.workspaceIdentity);
@@ -2122,6 +2147,7 @@ export function useAppPanels(options: {
     setBrowserNavigationRequest,
     handleOpenFileManager,
     handleNavigateFileManager,
+    handleCodeViewerFocusRequestApplied,
     // 回调
     handleOpenCodeViewer,
     handleOpenCodeViewers,
@@ -2152,6 +2178,7 @@ export function useAppPanels(options: {
     handleOpenWorkflowActorSession,
     handleOpenWorkflowWorkspace,
     handleOpenWorkflowArtifact,
+    handleOpenAttachmentPreview,
     handleToggleTerminal,
     handleToggleSidebar,
     handleToggleSidePaneCollapse,

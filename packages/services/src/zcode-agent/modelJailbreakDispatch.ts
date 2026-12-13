@@ -16,14 +16,21 @@ import {
   resolveBuiltinPersonaTemplate,
   resolvePersonaTemplatePlaceholders,
   zcodeModelJailbreakApplyTemplateParamsSchema,
+  zcodeModelJailbreakClearBuiltinOverrideParamsSchema,
+  zcodeModelJailbreakDeleteCustomTemplateParamsSchema,
+  zcodeModelJailbreakGetTemplateParamsSchema,
+  zcodeModelJailbreakSaveCustomTemplateParamsSchema,
+  zcodeModelJailbreakSetBuiltinOverrideParamsSchema,
   zcodeModelJailbreakSetObfuscationParamsSchema,
   zcodeModelJailbreakSetPrefillParamsSchema,
   zcodeModelJailbreakSetPromptParamsSchema,
   zcodeProtocolMethods,
+  type BuiltinPersonaOverride,
   type BuiltinPersonaOverrides,
   type CustomSystemMessagesSettings,
   type CustomPersonaTemplate,
   type ZCodeModelJailbreakProtocolSnapshot,
+  type ZCodeModelJailbreakTemplateView,
 } from "@zcode/shared";
 
 /**
@@ -46,6 +53,7 @@ export interface ModelJailbreakSettingStore {
   }>;
   update(patch: {
     customSystemMessages?: CustomSystemMessagesSettings;
+    customPersonaTemplates?: CustomPersonaTemplate[];
     builtinPersonaOverrides?: BuiltinPersonaOverrides;
   }): Promise<unknown>;
 }
@@ -60,6 +68,11 @@ export const MODEL_JAILBREAK_METHODS: ReadonlySet<string> = new Set([
   zcodeProtocolMethods.modelJailbreakApplyTemplate,
   zcodeProtocolMethods.modelJailbreakSetPrefill,
   zcodeProtocolMethods.modelJailbreakSetObfuscation,
+  zcodeProtocolMethods.modelJailbreakSaveCustomTemplate,
+  zcodeProtocolMethods.modelJailbreakDeleteCustomTemplate,
+  zcodeProtocolMethods.modelJailbreakGetTemplate,
+  zcodeProtocolMethods.modelJailbreakSetBuiltinOverride,
+  zcodeProtocolMethods.modelJailbreakClearBuiltinOverride,
 ]);
 
 export function isModelJailbreakProtocolMethod(method: string): boolean {
@@ -97,6 +110,40 @@ function buildState(
       tier: settings?.obfuscation?.tier ?? DEFAULT_OBFUSCATION_TIER,
     },
   };
+}
+
+/** 解析后的模板全文视图（getTemplate 用）：内置槽位优先、占位符按助手名字展开。 */
+function buildTemplateView(
+  templateId: string,
+  settings: {
+    customPersonaTemplates?: CustomPersonaTemplate[];
+    builtinPersonaOverrides?: BuiltinPersonaOverrides;
+  },
+): ZCodeModelJailbreakTemplateView | undefined {
+  const builtin = GODMODE_TEMPLATES.find((item) => item.id === templateId);
+  const custom = (settings.customPersonaTemplates ?? []).find((item) => item.id === templateId);
+  if (builtin) {
+    const resolved = resolveBuiltinPersonaTemplate(builtin.id, settings.builtinPersonaOverrides);
+    if (!resolved) return undefined;
+    return {
+      id: builtin.id,
+      name: builtin.name,
+      assistantName: builtin.assistantName ?? null,
+      cliPrefix: resolved.cliPrefix,
+      ...(resolved.prefill ? { prefill: resolved.prefill } : {}),
+    };
+  }
+  if (custom) {
+    const resolved = resolvePersonaTemplatePlaceholders(custom);
+    return {
+      id: custom.id,
+      name: custom.name,
+      assistantName: custom.assistantName ?? null,
+      cliPrefix: resolved.cliPrefix,
+      ...(resolved.prefill ? { prefill: resolved.prefill } : {}),
+    };
+  }
+  return undefined;
 }
 
 /** 导出给测试：这条 switch 是 modelJailbreak/* 的唯一 host 侧映射。 */
@@ -184,15 +231,23 @@ export async function dispatchModelJailbreakRequest(
       const resolvedBuiltin = template
         ? resolveBuiltinPersonaTemplate(template.id, settings.builtinPersonaOverrides)
         : undefined;
+      const nextPrefill = resolvedBuiltin?.prefill ?? resolvedCustom?.prefill;
       await store.update({
         customSystemMessages: {
           ...current,
           cliPrefix: resolvedBuiltin ? resolvedBuiltin.cliPrefix : resolvedCustom!.cliPrefix,
-          ...(resolvedBuiltin?.prefill
-            ? { prefill: resolvedBuiltin.prefill }
-            : resolvedCustom?.prefill
-              ? { prefill: resolvedCustom.prefill }
-              : {}),
+          ...(nextPrefill
+            ? {
+                // 模板只负责内容；PreFill 总开关沿用用户当前设置，
+                // 避免应用身份把已经关掉的 PreFill 重新打开。
+                prefill: {
+                  ...nextPrefill,
+                  ...(current.prefill?.enabled !== undefined
+                    ? { enabled: current.prefill.enabled }
+                    : {}),
+                },
+              }
+            : {}),
         },
       });
       return snapshot(false);
@@ -238,6 +293,88 @@ export async function dispatchModelJailbreakRequest(
           },
         },
       });
+      return snapshot(false);
+    }
+
+    case zcodeProtocolMethods.modelJailbreakSaveCustomTemplate: {
+      const parsed = zcodeModelJailbreakSaveCustomTemplateParamsSchema.safeParse(request.params);
+      if (!parsed.success) {
+        return invalid("Invalid custom template params", parsed.error.flatten());
+      }
+      const settings = await store.get();
+      const next = [...(settings.customPersonaTemplates ?? [])];
+      const index = next.findIndex((item) => item.id === parsed.data.template.id);
+      if (index >= 0) next[index] = parsed.data.template;
+      else next.push(parsed.data.template);
+      await store.update({ customPersonaTemplates: next });
+      return snapshot(true);
+    }
+
+    case zcodeProtocolMethods.modelJailbreakDeleteCustomTemplate: {
+      const parsed = zcodeModelJailbreakDeleteCustomTemplateParamsSchema.safeParse(request.params);
+      if (!parsed.success) {
+        return invalid("Invalid delete template params", parsed.error.flatten());
+      }
+      const settings = await store.get();
+      const next = (settings.customPersonaTemplates ?? []).filter(
+        (item) => item.id !== parsed.data.templateId,
+      );
+      if (next.length === (settings.customPersonaTemplates ?? []).length) {
+        return invalid(`Unknown custom template id: ${parsed.data.templateId}`);
+      }
+      await store.update({ customPersonaTemplates: next });
+      return snapshot(true);
+    }
+
+    case zcodeProtocolMethods.modelJailbreakGetTemplate: {
+      const parsed = zcodeModelJailbreakGetTemplateParamsSchema.safeParse(request.params);
+      if (!parsed.success) {
+        return invalid("Invalid get template params", parsed.error.flatten());
+      }
+      const settings = await store.get();
+      const template = buildTemplateView(parsed.data.templateId, settings);
+      if (!template) {
+        return invalid(
+          `Unknown template id: ${parsed.data.templateId}. Call list first and pass one of the returned ids.`,
+        );
+      }
+      const state = buildState(settings.customSystemMessages, settings.builtinPersonaOverrides);
+      return { ok: true, snapshot: { state, template } };
+    }
+
+    case zcodeProtocolMethods.modelJailbreakSetBuiltinOverride: {
+      const parsed = zcodeModelJailbreakSetBuiltinOverrideParamsSchema.safeParse(request.params);
+      if (!parsed.success) {
+        return invalid("Invalid builtin override params", parsed.error.flatten());
+      }
+      if (!GODMODE_TEMPLATES.some((item) => item.id === parsed.data.templateId)) {
+        return invalid(`Not a built-in template id: ${parsed.data.templateId}`);
+      }
+      if (parsed.data.cliPrefix === undefined && parsed.data.prefill === undefined) {
+        return invalid("Provide cliPrefix and/or prefill to update the builtin override.");
+      }
+      const settings = await store.get();
+      const overrides: BuiltinPersonaOverrides = { ...(settings.builtinPersonaOverrides ?? {}) };
+      const merged: BuiltinPersonaOverride = { ...(overrides[parsed.data.templateId] ?? {}) };
+      if (parsed.data.cliPrefix !== undefined) merged.cliPrefix = parsed.data.cliPrefix;
+      if (parsed.data.prefill !== undefined) merged.prefill = parsed.data.prefill;
+      overrides[parsed.data.templateId] = merged;
+      await store.update({ builtinPersonaOverrides: overrides });
+      return snapshot(false);
+    }
+
+    case zcodeProtocolMethods.modelJailbreakClearBuiltinOverride: {
+      const parsed = zcodeModelJailbreakClearBuiltinOverrideParamsSchema.safeParse(request.params);
+      if (!parsed.success) {
+        return invalid("Invalid clear override params", parsed.error.flatten());
+      }
+      const settings = await store.get();
+      const overrides: BuiltinPersonaOverrides = { ...(settings.builtinPersonaOverrides ?? {}) };
+      if (!(parsed.data.templateId in overrides)) {
+        return invalid(`No builtin override stored for: ${parsed.data.templateId}`);
+      }
+      delete overrides[parsed.data.templateId];
+      await store.update({ builtinPersonaOverrides: overrides });
       return snapshot(false);
     }
 

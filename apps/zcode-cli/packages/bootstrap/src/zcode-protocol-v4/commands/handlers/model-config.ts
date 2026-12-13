@@ -319,13 +319,32 @@ function applyObfuscationMode(
  * 草稿态 PreFill 开关。内容沿用当前生效的 customSystemMessages（创建时已从全局偏好
  * 物化），这里只改 `prefill.enabled`；override 语义与 `session/setPrefill` 一致。
  */
+/** 会话级 PreFill 开关优先于身份模板自带开关：换身份不应把已关闭的 PreFill 重新打开。 */
+function preserveSessionPrefillOverride(
+  record: { prefillOverride?: boolean },
+  overrides: V4SessionRecordView["customSystemMessages"],
+): V4SessionRecordView["customSystemMessages"] {
+  if (record.prefillOverride === undefined || !overrides?.prefill) return overrides;
+  return { ...overrides, prefill: { ...overrides.prefill, enabled: record.prefillOverride } };
+}
+
 function applyPrefillMode(
   record: V4SessionRecordView,
   mode: NonNullable<NonNullable<CommandPayloadMap["createSession"]["config"]>["prefillMode"]>,
 ): void {
   if (mode === "inherit") {
+    const restore = record.prefillInheritedEnabled;
     delete record.prefillOverride;
     delete record.prefillInheritedEnabled;
+    if (restore !== undefined) {
+      const current =
+        record.app.runtime.getSystemPromptOverrides() ?? record.customSystemMessages ?? {};
+      if (current.prefill) {
+        const restored = { ...current, prefill: { ...current.prefill, enabled: restore } };
+        record.customSystemMessages = restored;
+        record.app.runtime.updateConfig({ systemPromptOverrides: restored });
+      }
+    }
     return;
   }
   const current =
@@ -447,6 +466,7 @@ function applyPersonaConfig(
     overrides = { obfuscation: currentObfuscation };
   }
   if (overrides) {
+    overrides = preserveSessionPrefillOverride(record, overrides);
     record.customSystemMessages = overrides;
   } else {
     delete record.customSystemMessages;

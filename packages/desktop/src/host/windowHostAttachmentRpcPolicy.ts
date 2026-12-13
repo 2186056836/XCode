@@ -55,6 +55,9 @@ const WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS = new Set<string>([
   ServiceChannels.UsageStats,
   ServiceChannels.CodingPlanSubscription,
   ServiceChannels.ClientScenes,
+  // 手机此前被白名单挡住，插件推荐、草稿模型迁移规则都读不到公开配置。
+  // 服务只返回裁剪后的公开字段，JWT 留在桌面 Host 注入，手机不接触凭据。
+  ServiceChannels.ClientConfig,
   ServiceChannels.Skills,
   // 手机端没有同步 UI，只在 UI 层隐藏不足以阻止写入：导入方法在 RPC 层仍可调用。
   // 因此 SkillSync、PluginSync 及后续新增的同步通道一律不进手机 allowlist。
@@ -74,16 +77,32 @@ const WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS = new Set<string>([
   ServiceChannels.OffPeakTask,
 ]);
 
+// XCode fork：只对可信本地 attachment 开放的手机频道。代理 URL 可能带凭据，池又落盘在本 Host 的
+// 设置里；远端 / source-settings 的服务集合不借手机扩大服务面。
+const WEB_REMOTE_REPLAYABLE_LOCAL_ONLY_CHANNELS = new Set<string>([ServiceChannels.ProxyPool]);
+
 const WEB_REMOTE_REPLAYABLE_EXPOSURE_POLICY: ServiceExposurePolicy = {
   allowedChannels: WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS,
 };
 
+const WEB_REMOTE_REPLAYABLE_LOCAL_EXPOSURE_POLICY: ServiceExposurePolicy = {
+  allowedChannels: new Set<string>([
+    ...WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS,
+    ...WEB_REMOTE_REPLAYABLE_LOCAL_ONLY_CHANNELS,
+  ]),
+};
+
 export function resolveWindowHostServiceExposurePolicy(
   clientMode: ZCodeAgentV4ClientMode,
+  attachmentScope?: { kind: "local" | "remote" | "source-settings" },
 ): ServiceExposurePolicy | undefined {
   // Host 只向手机暴露明确允许的频道，避免新注册的高权限服务自动开放。
   // mobile 必须使用显式 allowlist，让未审阅 channel 默认 fail-closed；桌面继续保持完整服务面。
-  return clientMode === "web-remote-replayable" ? WEB_REMOTE_REPLAYABLE_EXPOSURE_POLICY : undefined;
+  if (clientMode !== "web-remote-replayable") return undefined;
+  // scope 未知时按不放行处理：只认明确标记为本机的 attachment。
+  return attachmentScope?.kind === "local"
+    ? WEB_REMOTE_REPLAYABLE_LOCAL_EXPOSURE_POLICY
+    : WEB_REMOTE_REPLAYABLE_EXPOSURE_POLICY;
 }
 
 // 手机 MCP 设置页（状态列表、远端 workspace MCP 目录读写）在用的配置方法；其余都是同步方法。
@@ -157,14 +176,14 @@ export function exposeWindowHostAttachmentServices(params: {
     directory.exposeOnChannelServer(
       params.server,
       undefined,
-      resolveWindowHostServiceExposurePolicy(params.clientMode),
+      resolveWindowHostServiceExposurePolicy(params.clientMode, params.attachmentScope),
     );
   }
   params.services.exposeOnChannelServer(
     params.server,
     resolveAttachmentOverrides(params.services, params.clientMode, params.overrides),
     {
-      ...resolveWindowHostServiceExposurePolicy(params.clientMode),
+      ...resolveWindowHostServiceExposurePolicy(params.clientMode, params.attachmentScope),
       // 只有本机桌面 MessagePort 具备恢复权限；远端、手机和未知 scope 均默认拒绝。
       ...(params.clientMode === "desktop-continuous" && params.attachmentScope?.kind === "local"
         ? { credentialStoreRecovery: "local-desktop" as const }

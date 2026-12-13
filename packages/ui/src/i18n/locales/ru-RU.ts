@@ -1,5 +1,41 @@
 /** Russian translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const ruRU: Record<string, string> = {
+  "newTab.unavailable": "Недоступно в этой среде",
+  "newTab.open": "Открыть",
+  "newTab.recent": "Недавно открытые сайты",
+  "newTab.searchPlaceholder": "Найти файл или ввести URL",
+  "newTab.filesPlaceholder": "Поиск файлов",
+  "newTab.openWebsite": "Открыть сайт",
+  "newTab.results": "Результаты поиска",
+  "newTab.loading": "Поиск файлов…",
+  "newTab.searchError": "Не удалось найти файлы",
+  "newTab.retry": "Повторить",
+  "newTab.noResults": "Нет результатов",
+  "newTab.noRecent": "Нет недавно открытых сайтов",
+  "newTab.remove": "Удалить из недавних",
+  "newTab.showMore": "Показать больше",
+  "newTab.showLess": "Свернуть",
+  "chat.capsule.todo.running": "Выполняется",
+  "chat.capsule.todo.completed": "Завершено",
+  "chat.capsule.todo.pending": "Ожидание",
+  "chat.capsule.files.one": "Изменено файлов: {count}",
+  "chat.capsule.files": "Изменено файлов: {count}",
+  "chat.capsule.activity.completed": "Завершено",
+  "chat.capsule.activity.stopped": "Остановлено",
+  "chat.capsule.activity.failed": "Ошибка",
+  "chat.capsule.activity.running": "Активно",
+  "chat.capsule.activity.finished": "Завершено",
+  "chat.capsule.activity.history": "История активности",
+  "chat.capsule.activityLabel": "Действия:",
+  "chat.capsule.staged": "В индексе",
+  "chat.capsule.unstaged": "Вне индекса",
+  "chat.capsule.fileChanged": "Изменён",
+  "chat.capsule.goal.failed": "Ошибка",
+  "chat.capsule.goal.verified": "Завершено",
+  "chat.capsule.goal.verifying": "Проверка",
+  "chat.capsule.goal.paused": "Приостановлено",
+  "chat.capsule.goal.notSatisfied": "Не достигнуто",
+
   "plugin.discovery.installAndEnable": "Установить и включить в этой рабочей области",
   "plugin.discovery.enableInWorkspace": "Включить в этой рабочей области",
   "plugin.discovery.workspaceInstall":
@@ -364,6 +400,10 @@ const ruRU: Record<string, string> = {
   "remote.error.hostNotFound.reason": "Проверьте имя хоста или попробуйте IP-адрес.",
   "remote.error.hostKeyChanged.reason":
     "Идентификатор устройства отличается от сохранённого. Проверьте его с администратором, прежде чем обновлять known hosts.",
+  "remote.error.sourceServerReleaseDnsFailed":
+    "Не удалось разрешить адрес загрузки удалённого сервиса",
+  "remote.error.sourceServerReleaseDnsFailed.reason":
+    "Проверьте сеть этого устройства или настройки прокси ZCode.",
   "remote.error.downloadFailed.reason":
     "Не удалось скачать установочный пакет. Проверьте подключение и повторите попытку.",
   "remote.error.uploadFailed.reason":
@@ -561,7 +601,7 @@ const ruRU: Record<string, string> = {
   "startup.global.saving": "Сохранение обновлений",
   "startup.global.finishing": "Завершение запуска",
   "startup.global.servicesFailed":
-    "Локальные данные готовы, но сервисы приложения не запустились. Скопируйте диагностику, затем закройте и снова откройте ZCode.",
+    "Локальные данные готовы, но сервисы приложения не запустились. Скопируйте диагностику, затем закройте и снова откройте XCode.",
   "startup.global.starting": "Подготовка локальных данных",
   "startup.global.preparing_host_storage": "Подготовка индекса задач",
   "startup.global.preparing_session_storage": "Подготовка истории чатов",
@@ -598,11 +638,11 @@ const ruRU: Record<string, string> = {
   "startup.global.error.sql_failed":
     "Подготовка не завершена. Скопируйте диагностику и проверьте логи. Устраните проблему и повторите вручную. Приложение не будет повторять автоматически.",
   "startup.global.error.startup_status_timeout":
-    "Статус запуска не получен. Закройте и снова откройте ZCode. Если ошибка повторится, передайте диагностику в поддержку.",
+    "Статус запуска не получен. Закройте и снова откройте XCode. Если ошибка повторится, передайте диагностику в поддержку.",
   "startup.global.error.transport_closed":
     "Процесс подготовки завершился или отключился. Закройте и снова откройте XCode, чтобы заново проверить записи миграций.",
   "startup.global.error.unsupported_runtime":
-    "Настроенный агент не поддерживает подготовку хранилища. Восстановите встроенный агент и снова откройте ZCode.",
+    "Настроенный агент не поддерживает подготовку хранилища. Восстановите встроенный агент и снова откройте XCode.",
 
   "startup.database.checking": "Проверка истории",
   "startup.database.waiting_for_lock": "Ожидание подготовки данных другим окном",
@@ -659,7 +699,7 @@ const ruRU: Record<string, string> = {
   "offPeak.chatCreated.queuedAt": "№{position} в очереди",
   "offPeak.chatCreated.open": "К задачам в простое",
   "settings.computerUse.disabledToast":
-    "Computer Use отключён. Для существующих диалогов изменения вступят в силу после перезапуска ZCode.",
+    "Computer Use отключён. Для существующих диалогов изменения вступят в силу после перезапуска XCode.",
   "settings.modelProvider.connectionUnavailableNotice": "Текущий план недоступен.",
   "settings.modelProvider.switchConnection": "Переключиться на «{connection}»",
   "settings.modelProvider.connectionSuggestionStale":
@@ -775,7 +815,7 @@ const ruRU: Record<string, string> = {
   "manualClaimPlan.claim.share.copyImageSucceeded": "Изображение скопировано",
   "manualClaimPlan.claim.share.actionFailed": "Не удалось поделиться. Повторите попытку.",
   "manualClaimPlan.claim.share.twitterText":
-    "Я получил {subtitle} в ZCode. Скачайте и установите XCode, чтобы получить свой. https://zcode.z.ai",
+    "Я получил {subtitle} в XCode. Скачайте и установите XCode, чтобы получить свой. https://zcode.z.ai",
   "manualClaimPlan.claim.share.twitterTextLabel": "Текст поста для Twitter/X",
   // Common
   "common.loading": "Загрузка...",
@@ -858,7 +898,7 @@ const ruRU: Record<string, string> = {
   "conversationShare.import.notAllowed":
     "Эта публикация только для просмотра. Попросите автора разрешить импорт.",
   "conversationShare.import.unsupportedVersion":
-    "Формат публикации не поддерживается. Обновите ZCode.",
+    "Формат публикации не поддерживается. Обновите XCode.",
   "conversationShare.issue.ruleLabel": "Правило проверки",
   "conversationShare.issue.pathLabel": "Путь поля",
   "conversationShare.issue.fieldLabel": "Поле",
@@ -886,7 +926,7 @@ const ruRU: Record<string, string> = {
   "conversationShare.error.invalidSelection":
     "Выбранный диалог изменился. Откройте панель публикации заново и выберите его снова.",
   "conversationShare.error.invalidConversation":
-    "Выбранный диалог нельзя опубликовать. Просмотрите проблемы и повторите попытку.",
+    "Выбранный диалог нельзя опубликовать. Снимите выбор с последних ходов и повторите попытку. Если ошибка повторится, скопируйте ID запроса из сведений об ошибке и сообщите о ней.",
   "conversationShare.error.runningTurn":
     "Выбранный ход ещё выполняется. Снимите выбор или дождитесь завершения, прежде чем делиться.",
   "conversationShare.error.streamingRow":
@@ -997,8 +1037,11 @@ const ruRU: Record<string, string> = {
   "conversationShare.issue.deselectTurn": "Снять выбор с хода",
   "conversationShare.issue.retryPreflight": "Проверить снова",
   "conversationShare.issue.more": "Ещё не показано проблем: {count}.",
-  "conversationShare.warning.summary":
-    "Опубликовано. Пропущено файлов: {count}, они не включены в ссылку.",
+  "conversationShare.warning.banner": "Часть содержимого не полностью включена в публикацию",
+  "conversationShare.warning.details": "Подробнее",
+  "conversationShare.warning.popoverTitle": "Не полностью включённое содержимое",
+  "conversationShare.warning.groupFiles": "Не загруженные файлы",
+  "conversationShare.warning.groupDegraded": "Показано в упрощённом виде",
   "conversationShare.warning.artifactSkipped":
     "Ход {turnOrdinal}: не удалось прочитать {artifactDisplayName}, файл пропущен. Если он нужен в публикации, создайте его заново и поделитесь снова.",
   "conversationShare.warning.inputAttachmentSkipped":
@@ -1009,6 +1052,10 @@ const ruRU: Record<string, string> = {
     "Ход {turnOrdinal}: {artifactDisplayName} ({artifactType}) не поддерживается и пропущен. Поддерживаемые типы: {allowedFormats}.",
   "conversationShare.warning.artifactChangedSkipped":
     "Ход {turnOrdinal}: {artifactDisplayName} изменился до публикации и пропущен.",
+  "conversationShare.warning.toolPresentationUnavailable":
+    "Ход {turnOrdinal}: результаты инструментов ({actual}), например diff файлов или вывод терминала, на странице публикации показаны только текстом.",
+  "conversationShare.warning.toolPresentationLimit":
+    "Результаты инструментов ({actual}) превышают лимит отображения ({limit} блоков) и на странице публикации показаны только текстом.",
   "conversationShare.partial.panelLabel": "Выберите диалоги для публикации",
   "conversationShare.partial.empty": "Нет завершённых диалогов для публикации",
   "conversationShare.preflight.reviewIssues": "Проблемы публикации",
@@ -1019,8 +1066,6 @@ const ruRU: Record<string, string> = {
     "Не удалось проверить публикацию. Следуйте инструкциям ниже.",
   "conversationShare.partial.preflightBlocked":
     "Часть содержимого нельзя опубликовать. Сначала устраните проблемы ниже.",
-  "conversationShare.partial.preflightSkipped":
-    "Файлов не будет включено в публикацию: {count}. Если продолжить, они будут пропущены.",
   "conversationShare.partial.preflightDeferred":
     "Часть файлов пока нельзя проверить. Они будут проверены снова при публикации.",
   "conversationShare.publish.failedTitle": "Не удалось опубликовать",
@@ -1198,7 +1243,7 @@ const ruRU: Record<string, string> = {
     "Не удалось выполнить операцию или обновить список. Обновите, чтобы проверить оставшиеся задачи.",
   "taskList.noArchivedTasks": "Архивных задач нет",
   "bots.title": "Боты",
-  "bots.description": "Подключайте внешние чаты и webhook к ботам ZCode.",
+  "bots.description": "Подключайте внешние чаты и webhook к ботам XCode.",
   "bots.listTitle": "Боты",
   "bots.addBot": "Новый бот",
   "bots.addBinding": "Добавить привязку",
@@ -1424,7 +1469,7 @@ const ruRU: Record<string, string> = {
   "bots.runtime.telegramLongPollingStarting": "Telegram long polling запускается.",
   "bots.runtime.telegramLongPollingStopped": "Telegram long polling остановлен.",
   "bots.runtime.telegramLongPollingHandledElsewhere":
-    "Telegram long polling обрабатывается другим окном ZCode.",
+    "Telegram long polling обрабатывается другим окном XCode.",
   "bots.runtime.telegramTokenMissing": "Нет учётных данных бота Telegram.",
   "bots.runtime.telegramPollingFailedRetrying": "Ошибка опроса Telegram; повтор.",
   "bots.runtime.feishuWebSocketStarting": "Feishu WebSocket запускается.",
@@ -1785,6 +1830,7 @@ const ruRU: Record<string, string> = {
   "sidePane.workflowActor": "Субагент рабочего процесса",
   "sidePane.workflowScript": "Шаги скрипта",
   "sidePane.workflowArtifact": "Артефакт",
+  "sidePane.attachmentPreview": "Вложение",
   "subagentDirectory.title": "Субагенты",
   "subagentDirectory.running": "Выполняются",
   "subagentDirectory.runningEmpty": "Нет выполняющихся субагентов",
@@ -1794,13 +1840,11 @@ const ruRU: Record<string, string> = {
   "subagentDirectory.status.running": "Выполняется",
   "subagentDirectory.status.waiting": "Ожидание",
   "subagentDirectory.status.blocked": "Заблокирован",
+  "subagentDirectory.status.parked": "Ожидает фоновые задачи",
   "subagentDirectory.status.success": "Завершён",
   "subagentDirectory.status.failed": "Ошибка",
   "subagentDirectory.status.cancelled": "Отменён",
   "subagentDirectory.status.lost": "Потерян",
-  "chat.statusPanel.endedAgents": "Завершённые",
-  "chat.statusPanel.endedWorkflows": "Завершённые рабочие процессы",
-  "chat.statusPanel.workflowsLive": "Выполняется: {count}",
   "workflowDirectory.title": "Запуски рабочих процессов",
   "workflowDirectory.running": "Выполняются",
   "workflowDirectory.runningEmpty": "Нет выполняющихся рабочих процессов",
@@ -1825,6 +1869,7 @@ const ruRU: Record<string, string> = {
   "chat.selections.commentAdd": "Добавить комментарий",
   "chat.selections.commentDeleted": "Аннотация удалена",
   "chat.selections.commentUndo": "Отменить",
+  "chat.selections.sentTitle": "Отправлено с сообщением",
   "chat.selections.listHeader": "Аннотаций в следующем сообщении: {count}",
   "chat.selections.listHint": "Номера соответствуют ответу",
   "chat.selections.removeAll": "Удалить все аннотации",
@@ -1837,7 +1882,6 @@ const ruRU: Record<string, string> = {
   "chat.selections.type.reasoning": "Рассуждение",
   "chat.selections.type.tool": "Результат инструмента",
   "chat.selections.limit.single": "Аннотация может цитировать не более 8 000 символов.",
-  "chat.selections.limit.count": "Можно добавить не более 8 аннотаций.",
   "chat.selections.limit.total": "Аннотации могут цитировать не более 16 000 символов в сумме.",
   "sidePane.launcher.selection-side-conversation": "Продолжить диалог в боковой панели.",
   "sidePane.launcher.sites": "Сайты, развёртывания и использование.",
@@ -1854,6 +1898,8 @@ const ruRU: Record<string, string> = {
   "sidePane.openFileEmpty": "Файлы не найдены.",
   "sidePane.openFile.category": "Файлы",
   "sidePane.openFile.emptyQuery": "Начните ввод для поиска файлов",
+  "sidePane.agentReview": "Изменения агента",
+  "sidePane.repositoryReview": "Изменения Git",
   "sidePane.review": "Ревью",
   "pluginUi.loading": "Загрузка интерфейса плагина...",
   "pluginUi.loadFailed": "Не удалось загрузить интерфейс плагина.",
@@ -2068,6 +2114,31 @@ const ruRU: Record<string, string> = {
     "Чтение статуса Git и изменённых файлов текущего рабочего пространства.",
   "git.error.title": "Не удалось загрузить изменения Git",
   "git.error.description": "Git вернул ошибку: {message}",
+  "git.branchComparison.truncated":
+    "Изменено слишком много файлов. Показано только {shown} файлов.",
+  "git.branchComparison.truncatedHelp.title": "Почему показаны не все файлы",
+  "git.branchComparison.truncatedHelp.body":
+    "Текущая ветка и её upstream различаются слишком многими файлами. Чтобы панель оставалась отзывчивой, вывод Git не читается после {limit}, поэтому остальные файлы не показаны.",
+  "git.branchComparison.truncatedHelp.hint":
+    "Если upstream указан неверно, измените отслеживаемую ветку и обновите панель. Все изменения можно посмотреть командой git diff --stat в терминале.",
+  "git.branchComparison.help.shownLabel": "Показано",
+  "git.branchComparison.help.shownOfTotal": "{shown} / {total} файлов",
+  "git.branchComparison.help.shownOnly": "{shown} файлов",
+  "git.branchComparison.help.compareLabel": "Сравнение",
+  "git.branchComparison.noCommonHistory.title": "Не удаётся сравнить с upstream-веткой",
+  "git.branchComparison.noCommonHistory.description":
+    "У текущей ветки нет общей истории коммитов с {upstream}.",
+  "git.branchComparison.noCommonHistory.helpTitle": "Почему сравнение невозможно",
+  "git.branchComparison.noCommonHistory.helpBody":
+    "Для «Всех изменений ветки» нужен общий коммит текущей ветки и её upstream. {branch} отслеживает {upstream}, у которой нет общей истории с {branch}. Частые причины:",
+  "git.branchComparison.noCommonHistory.reasonWrongUpstream": "Ветка отслеживает неверный upstream",
+  "git.branchComparison.noCommonHistory.reasonForcePush": "Upstream перезаписан через force push",
+  "git.branchComparison.noCommonHistory.reasonShallow":
+    "В поверхностном клоне (--depth) нет общего коммита",
+  "git.branchComparison.noCommonHistory.helpHint":
+    "Измените отслеживаемую ветку и обновите панель. Неподготовленные и подготовленные изменения не затронуты.",
+  "git.help.open": "Подробнее",
+  "git.branchComparison.truncatedShort": "Слишком большие различия",
   "git.empty.gitUnavailableTitle": "Git недоступен в этом окружении",
   "git.empty.gitUnavailableDescription":
     "Сначала установите Git или убедитесь, что текущее окружение может выполнять команду git.",
@@ -2287,6 +2358,11 @@ const ruRU: Record<string, string> = {
   "codeViewer.empty": "Файл пуст",
   "codeViewer.fileTooLarge":
     "Файл превышает лимит предпросмотра 256 KB. Откройте его в другом редакторе, чтобы увидеть полностью.",
+  "codeViewer.partialPreview": "Показаны первые 512 KB",
+  "codeViewer.partialPreviewHint":
+    "Файл большой, поэтому показаны только первые 512 KB. Чтобы увидеть всё содержимое, используйте «Открыть».",
+  "codeViewer.partialPreviewBanner":
+    "Файл превышает лимит предпросмотра. Откройте его в другом приложении.",
   "codeViewer.viewCode": "Код",
   "codeViewer.viewDiff": "Diff",
   "codeViewer.openSourcePreview": "Предпросмотр исходника",
@@ -2360,6 +2436,7 @@ const ruRU: Record<string, string> = {
   "appHeader.openInFileManagerFailed": "Не удалось открыть в системном файловом менеджере",
   "appHeader.openInEditor": "Открыть в {editor}",
   "appHeader.selectOpenApp": "Выбрать приложение",
+  "appHeader.editorName.explorer": "Проводник",
   "appHeader.copyPath": "Копировать путь",
   "fileActions.saved": "Сохранено",
   "fileActions.downloadStarted": "Загрузка началась",
@@ -2421,7 +2498,7 @@ const ruRU: Record<string, string> = {
   "titleBar.menu.help.exportLogs": "Экспорт логов",
   "titleBar.menu.help.toggleDevTools": "Инструменты разработчика",
   "titleBar.menu.help.resourceManager": "Диспетчер ресурсов",
-  "titleBar.menu.help.toggleXCodeStdioTap": "Перехват stdio агента",
+  "titleBar.menu.help.toggleZCodeStdioTap": "Перехват stdio агента",
   "titleBar.menu.help.clearAllData": "Очистить все данные",
 
   // Directory browser
@@ -2463,6 +2540,13 @@ const ruRU: Record<string, string> = {
   "updateDialog.downloadingAction": "Загрузка",
   "updateDialog.downloadProgress": "Прогресс загрузки",
   "updateDialog.restartToUpdate": "Перезапустить для обновления",
+  "updateDialog.verifyingInstaller": "Проверка установщика…",
+  "updateDialog.installerVerificationUnavailable":
+    "Не удалось проверить установщик. Попробуйте ещё раз.",
+  "updateDialog.installerSignatureInvalid":
+    "Цифровая подпись установщика недействительна. Установка заблокирована.",
+  "updateDialog.retryVerification": "Повторить проверку",
+  "updateDialog.keepCurrentVersion": "Оставить текущую версию",
   "updateDialog.skipVersion": "Пропустить эту версию",
   "updateDialog.later": "Позже",
   "update.toast.upToDate": "У вас последняя версия (v{version})",
@@ -2497,6 +2581,9 @@ const ruRU: Record<string, string> = {
     "Ошибка страницы перехвачена, поэтому приложение не показывает пустой экран. Сначала попробуйте ещё раз, а если проблема повторяется, перезагрузите приложение.",
   "appError.retry": "Повторить",
   "appError.reload": "Перезагрузить приложение",
+  "appError.restart": "Перезапустить приложение",
+  "appError.restartHint":
+    "При перезапуске все окна приложения закроются. Несохранённые изменения могут быть потеряны.",
   "appError.hint": "Диагностические сведения записаны для расследования.",
   "appError.details": "Показать стек компонентов",
   "appError.unknown": "Неизвестная ошибка",
@@ -2986,7 +3073,7 @@ const ruRU: Record<string, string> = {
   "settings.source.remoteServiceOtherClientsNotice":
     "Если к этому устройству подключён XCode с другого компьютера, он может снова запустить удалённый сервис.",
   "settings.source.stopRemoteServiceStartupReconnectNotice":
-    "Включено «Автоматически переподключаться при запуске», поэтому удалённый сервис снова запустится при следующем открытии ZCode.",
+    "Включено «Автоматически переподключаться при запуске», поэтому удалённый сервис снова запустится при следующем открытии XCode.",
   "settings.source.remoteServiceUpdateRequired": "Доступно после обновления удалённого сервиса",
   "settings.source.removeOpenProjects": "Эти открытые проекты будут отключены:\n{projects}",
   "settings.source.noOpenProjects": "На этом устройстве нет открытых проектов.",
@@ -2994,7 +3081,7 @@ const ruRU: Record<string, string> = {
   "settings.machine.unknownRemote": "Удалённое устройство",
   "settings.source.connectionName": "Имя подключения",
   "settings.source.connectionAddress": "Адрес",
-  "settings.source.connectionNameHint": "Используется только для различения подключения в ZCode.",
+  "settings.source.connectionNameHint": "Используется только для различения подключения в XCode.",
   "settings.source.deviceNameRequired": "Имя устройства обязательно.",
   "settings.source.error.connection-profile-unavailable":
     "Это подключение больше недоступно. Обновите и повторите.",
@@ -3177,7 +3264,7 @@ const ruRU: Record<string, string> = {
   "remote.log.dockerTarget": "Целевой контейнер Docker: {container}",
   "remote.log.requestingSession": "Запрос к хост-процессу на создание удалённого сеанса...",
   "remote.log.sessionReady": "Удалённый сеанс создан. Теперь можно выбрать папку.",
-  "server.description": "Подключение к уже запущенному серверу ZCode.",
+  "server.description": "Подключение к уже запущенному серверу XCode.",
   "server.url": "URL сервера",
   "server.urlPlaceholder": "например, https://studio.example.com:3030",
   "server.name": "Отображаемое имя",
@@ -3387,7 +3474,7 @@ const ruRU: Record<string, string> = {
   "chat.previewCards.video": "Видео",
   "chat.previewCards.audio": "Аудио",
   "chat.previewCards.openExternal": "Открыть в браузере",
-  "chat.message.link.openInXCode": "Открыть в XCode",
+  "chat.message.link.openInZCode": "Открыть в ZCode",
   "chat.previewCards.previewInSidePane": "Предпросмотр",
   "chat.previewCards.openDefaultApp": "Открыть в приложении по умолчанию",
   "chat.previewCards.openWith": "Открыть с помощью",
@@ -3490,6 +3577,7 @@ const ruRU: Record<string, string> = {
   "settings.shortcuts.command.switchTheme": "Переключить светлую/тёмную тему",
   "settings.shortcuts.command.toggleSidePane": "Показать/скрыть боковую панель справа",
   "settings.shortcuts.command.toggleSidePaneFullView": "Войти в полноэкранный вид или выйти",
+  "settings.shortcuts.command.toggleVoiceInput": "Начать или завершить голосовой ввод",
   "settings.shortcuts.command.toggleTerminal": "Показать/скрыть терминал",
   "settings.shortcuts.command.previousConversation": "Предыдущая задача",
   "settings.shortcuts.command.nextConversation": "Следующая задача",
@@ -3528,7 +3616,7 @@ const ruRU: Record<string, string> = {
     "При запуске встроенного терминала по возможности наследовать окружение login shell, прокси, переменные Kubernetes и шрифт локального терминала.",
   "settings.terminalFontFamily": "Шрифт терминала",
   "settings.terminalFontFamilyDescription":
-    "Оставьте пустым, чтобы определить настройки системного терминала автоматически; укажите значение, чтобы переопределить шрифт терминала ZCode.",
+    "Оставьте пустым, чтобы определить настройки системного терминала автоматически; укажите значение, чтобы переопределить шрифт терминала XCode.",
   "settings.terminalFontFamilyPlaceholder": "Пусто — наследовать, например MesloLGS NF, monospace",
   "settings.integratedTerminalShell": "Shell встроенного терминала",
   "settings.integratedTerminalShellDescription":
@@ -3545,6 +3633,19 @@ const ruRU: Record<string, string> = {
   "settings.nativeSearchEnhancements": "Улучшенные Find и Grep",
   "settings.nativeSearchEnhancementsDescription":
     "Использовать улучшенные Find и Grep в новых сеансах и сеансах, восстановленных после перезапуска. Активные сеансы сохраняют текущую настройку; в Windows Find не меняется.",
+  "settings.totalTokensReminder": "Напоминание о бюджете токенов",
+  "settings.totalTokensReminderDescription":
+    "В новых сеансах и сеансах, восстановленных после перезапуска, сообщать модели фиксированный бюджет токенов и остаток на каждом ходе. Это только напоминание, расход не ограничивается. Активные сеансы сохраняют текущую настройку.",
+  "settings.agentAlwaysBackground": "Всегда запускать субагентов в фоне",
+  "settings.agentAlwaysBackgroundDescription":
+    "Субагенты всегда запускаются в фоне, а их результаты приходят на следующих ходах, поэтому во время их работы можно продолжать. Если выключить, выбирает модель: субагенты работают на переднем плане, пока модель не запросит фон. Действует в новых сеансах и сеансах, восстановленных после перезапуска; активные сеансы сохраняют текущую настройку.",
+  "settings.replyLanguage": "Язык ответов",
+  "settings.replyLanguageDescription":
+    "Агент отвечает на этом языке. Оставьте пустым, чтобы следовать языку беседы.",
+  "settings.replyLanguagePlaceholder": "Например: Русский, English, 日本語",
+  "settings.replyLanguageSaveError": "Не удалось сохранить язык ответов",
+  "settings.replyLanguageLocalOnly":
+    "Язык ответов можно задать только в локальном приложении. Откройте «Настройки → Поведение и инструменты» в настольном приложении.",
   "settings.memory": "Память",
   "settings.personalization.title": "Персонализация",
   "settings.personalization.description":
@@ -3727,7 +3828,7 @@ const ruRU: Record<string, string> = {
   "settings.dataBaseDirCopying": "Копирование данных, не закрывайте приложение...",
   "settings.dataBaseDirCopyFailed": "Не удалось скопировать данные. Путь не изменён.",
   "settings.dataBaseDirForbiddenInstallDir":
-    "В Windows папка данных не может совпадать с папкой установки ZCode. Выберите папку вне места установки приложения.",
+    "В Windows папка данных не может совпадать с папкой установки XCode. Выберите папку вне места установки приложения.",
   "settings.dataBaseDirRestartRequired":
     "Данные сохранены. Перезапустите приложение, чтобы изменения вступили в силу.",
   "settings.locale.system": "Как в системе",
@@ -3744,7 +3845,7 @@ const ruRU: Record<string, string> = {
   "settings.migration.title": "Миграция",
   "settings.migration.sectionTitle": "Миграция истории Claude",
   "settings.migration.sectionDescription":
-    "Сканировать нативную историю Claude Code на этом компьютере, при необходимости отфильтровать по рабочему пространству и периоду активности, затем импортировать выбранные сеансы в соответствующие списки задач ZCode.",
+    "Сканировать нативную историю Claude Code на этом компьютере, при необходимости отфильтровать по рабочему пространству и периоду активности, затем импортировать выбранные сеансы в соответствующие списки задач XCode.",
   "settings.migration.badge.localOnly": "Локальные записи Claude",
   "settings.migration.badge.manualOnly": "Только вручную",
   "settings.migration.currentWorkspace": "Текущее рабочее пространство",
@@ -3884,7 +3985,32 @@ const ruRU: Record<string, string> = {
     "Настройка сертификатов сохранена. Перезапустите приложение, чтобы она вступила в силу.",
   "settings.browser.data.section": "Данные браузера",
   "settings.browser.desktopOnly":
-    "Данными браузера можно управлять только в настольном приложении ZCode.",
+    "Данными браузера можно управлять только в настольном приложении XCode.",
+  "settings.browser.otherBrowser.defaultBrowser": "Браузер по умолчанию",
+  "settings.browser.otherBrowser.defaultBrowserDescription":
+    "Выберите встроенный браузер или внешний браузер, например Google Chrome.",
+  "settings.browser.otherBrowser.option.iab": "Встроенный браузер",
+  "settings.browser.otherBrowser.option.chrome": "Google Chrome",
+  "settings.browser.otherBrowser.option.edge": "Microsoft Edge",
+  "settings.browser.otherBrowser.saveError":
+    "Не удалось сохранить настройку браузера по умолчанию.",
+  "settings.browser.otherBrowser.control.chrome": "Управлять моим Google Chrome",
+  "settings.browser.otherBrowser.control.edge": "Управлять моим Microsoft Edge",
+  "settings.browser.otherBrowser.connected": "Подключено",
+  "settings.browser.otherBrowser.notInstalled":
+    "Расширение не обнаружено. Установите расширение ZCode Browser Bridge в {browser}.",
+  "settings.browser.otherBrowser.steps.chrome":
+    "Как установить: откройте в браузере {url}, включите «Режим разработчика» в правом верхнем углу, затем нажмите «Загрузить распакованное расширение» в левом верхнем углу и выберите папку ниже.",
+  "settings.browser.otherBrowser.steps.edge":
+    "Как установить: откройте в браузере {url}, включите «Режим разработчика» внизу левой боковой панели, затем в разделе «Параметры разработчика» вверху страницы нажмите «Загрузить распакованное» и выберите папку ниже.",
+  "settings.browser.otherBrowser.extensionsPageCopied":
+    "Скопировано. Вставьте адрес в браузер, чтобы открыть страницу.",
+  "settings.browser.otherBrowser.extensionsPageFailed":
+    "Не удалось открыть страницу расширений. Введите {url} в адресной строке браузера.",
+  "settings.browser.otherBrowser.openFolder": "Открыть папку расширения",
+  "settings.browser.otherBrowser.openFailed": "Не удалось открыть папку расширения.",
+  "settings.browser.otherBrowser.unavailable":
+    "Порт подключения занят. Закройте лишние экземпляры ZCode и перезапустите ZCode.",
   "settings.browser.import.title": "Импорт состояния входа Chrome",
   "settings.browser.import.description":
     "Однократно перенести состояние входа Chrome во встроенный браузер, чтобы AI мог открывать сайты, где вы уже вошли, и работать без лишних шагов.",
@@ -4104,6 +4230,11 @@ const ruRU: Record<string, string> = {
   "settings.mcp.form.editDescription":
     "Измените текущую конфигурацию MCP и сохраните, чтобы вернуться к списку.",
   "settings.mcp.form.jsonParseError": "Ошибка разбора JSON",
+  "settings.mcp.form.jsonMultipleServers":
+    "В режиме JSON можно редактировать только один MCP-сервер за раз",
+  "settings.mcp.form.jsonInvalidServerConfig":
+    "Содержимое JSON не является допустимым объектом конфигурации MCP-сервера",
+  "settings.mcp.form.jsonMissingServerName": "В режиме JSON нужно указать имя сервера",
   "settings.mcp.form.envOptional": "Переменные окружения (необязательно)",
   "settings.mcp.form.headersOptional": "Заголовки (необязательно)",
   "settings.mcp.form.mode.form": "Форма",
@@ -4118,6 +4249,9 @@ const ruRU: Record<string, string> = {
   "settings.mcp.form.protocolVersion.auto": "Авто (рекомендуется)",
   "settings.mcp.form.protocolVersion.legacy": "Совместимость с Legacy",
   "settings.mcp.form.protocolVersion.modern": "v2",
+  "settings.mcp.form.shareProcess": "Общий процесс для сеансов этого проекта",
+  "settings.mcp.form.shareProcessHint":
+    "Серверы с состоянием могут разделять состояние между сеансами",
   "settings.mcp.form.type.stdio": "stdio (локальная команда)",
   "settings.mcp.form.type.sse": "SSE (Server-Sent Events)",
   "settings.mcp.form.command": "Команда",
@@ -4230,7 +4364,10 @@ const ruRU: Record<string, string> = {
   "settings.modelProvider.apiFormat.short.anthropicMessages": "Anthropic",
   "settings.modelProvider.apiFormat.title.chatCompletions": "Chat completions",
   "settings.modelProvider.apiFormat.title.responses": "Responses",
+  "settings.modelProvider.apiFormat.title.googleInteractions": "Google Interactions",
+  "settings.modelProvider.apiFormat.title.googleGenerateContent": "Google generateContent",
   "settings.modelProvider.apiFormat.title.anthropicMessages": "Anthropic messages",
+  "settings.modelProvider.apiFormat.title.mmsp": "MMSP",
   "settings.modelProvider.anthropicEndpoint": "Endpoint Anthropic",
   "settings.modelProvider.anthropicEndpointPlaceholder": "например, https://api.anthropic.com",
   "settings.modelProvider.openaiEndpoint": "Endpoint OpenAI",
@@ -4240,6 +4377,22 @@ const ruRU: Record<string, string> = {
     "например, https://generativelanguage.googleapis.com",
   "settings.modelProvider.endpointNoMatch": "Подходящих endpoint нет",
   "settings.modelProvider.apiKey": "API Key",
+  "settings.modelProvider.apiKeyPool.title": "API key pool",
+  "settings.modelProvider.apiKeyPool.description": "With multiple keys, each model request picks one by strategy; the API key above is the default key, joins rotation when not in the pool, and is used for fetching models and connectivity tests.",
+  "settings.modelProvider.apiKeyPool.add": "Add key",
+  "settings.modelProvider.apiKeyPool.empty": "Not enabled. Add keys to start rotating.",
+  "settings.modelProvider.apiKeyPool.labelPlaceholder": "Label",
+  "settings.modelProvider.apiKeyPool.keyPlaceholder": "API key",
+  "settings.modelProvider.apiKeyPool.delete": "Delete",
+  "settings.modelProvider.apiKeyPool.moveUp": "Move up",
+  "settings.modelProvider.apiKeyPool.moveDown": "Move down",
+  "settings.modelProvider.apiKeyPool.showKey": "Show key",
+  "settings.modelProvider.apiKeyPool.hideKey": "Hide key",
+  "settings.modelProvider.apiKeyPool.strategy": "Rotation strategy",
+  "settings.modelProvider.apiKeyPool.roundRobin": "Round-robin",
+  "settings.modelProvider.apiKeyPool.fillFirst": "Fill first",
+  "settings.modelProvider.apiKeyPool.sticky": "Sticky uses",
+  "settings.modelProvider.apiKeyPool.emptyKeyHint": "Add at least one valid key to enable rotation.",
   "settings.modelProvider.apiKeyPlaceholder": "Введите API Key",
   "settings.modelProvider.apiKeyDisabledHint": "Задайте API Key, чтобы включить этого провайдера.",
   "settings.modelProvider.getApiKey": "Получить API Key",
@@ -4432,7 +4585,7 @@ const ruRU: Record<string, string> = {
   "settings.modelProvider.codingPlan.purchase.teamMemberNoticeTitle":
     "Назначьте участников командного плана",
   "settings.modelProvider.codingPlan.purchase.teamMemberNoticeDescription":
-    "Добавьте себя или других участников на странице управления командным планом BigModel. После назначения командная квота станет доступна в ZCode.",
+    "Добавьте себя или других участников на странице управления командным планом BigModel. После назначения командная квота станет доступна в XCode.",
   "settings.modelProvider.codingPlan.purchase.manageTeamPlan": "Управление командным планом",
   "settings.modelProvider.codingPlan.manage": "Управление",
   "settings.modelProvider.planCard.codingPlan": "Coding Plan",
@@ -4925,7 +5078,7 @@ const ruRU: Record<string, string> = {
   "settings.usage.sourceProvider": "Источник: {provider}",
   "settings.usage.billingBanner.title": "{provider} Coding Plan",
   "settings.usage.billingBanner.description":
-    "Подключите аккаунт {provider}, чтобы проверить доступ к Coding Plan, а после покупки или настройки продолжайте программировать в ZCode.",
+    "Подключите аккаунт {provider}, чтобы проверить доступ к Coding Plan, а после покупки или настройки продолжайте программировать в XCode.",
   "settings.usage.billingBanner.compactDescription":
     "Подключите аккаунт {provider} для синхронизации использования.",
   "settings.usage.billingBanner.buy": "Купить Coding Plan",
@@ -5280,7 +5433,7 @@ const ruRU: Record<string, string> = {
   "settings.skills.import.mode.copy": "Копирование",
   "settings.skills.import.mode.symlink": "Символьная ссылка",
   "settings.skills.import.mode.copy.description":
-    "Полностью копирует каталог навыка в ZCode. Последующие изменения в каталоге внешнего агента не синхронизируются автоматически.",
+    "Полностью копирует каталог навыка в XCode. Последующие изменения в каталоге внешнего агента не синхронизируются автоматически.",
   "settings.skills.import.mode.symlink.description":
     "Создаёт ссылку на каталог навыка внешнего агента. XCode подхватывает изменения в источнике, но навык зависит от доступности исходного пути.",
   "settings.skills.import.importing": "Импорт навыков в XCode",
@@ -5411,6 +5564,10 @@ const ruRU: Record<string, string> = {
     "Выберите уровень рассуждения, поддерживаемый этой моделью",
   "settings.subagents.reasoningUnavailable": "Уровень рассуждения недоступен",
   "settings.subagents.model.inherit": "Наследовать",
+  "settings.subagents.model.defaultBuiltIn": "По умолчанию",
+  "settings.subagents.model.defaultBuiltIn.tooltip":
+    "GLM-5.3-Flash, если в сессии GLM-5.4 / GLM-5.3 по Coding Plan; иначе — как основная модель",
+  "settings.subagents.model.followMain": "Как основная модель",
   "settings.subagents.model.defaultMain": "Наследовать по умолчанию",
   "settings.subagents.model.select": "Выбрать модель",
   "settings.subagents.model.main": "Основная",
@@ -5498,6 +5655,8 @@ const ruRU: Record<string, string> = {
     "Откройте этот плагин в доступном сеансе текущего проекта.",
   "settings.plugins.store.ui.unavailable":
     "В этом проекте нет интерфейса плагина. Проверьте, включён ли плагин.",
+  "settings.plugins.store.ui.disabledInWorkspace":
+    "Этот плагин отключён в текущем проекте. Включите его для проекта в управлении плагинами, затем откройте.",
   "settings.plugins.store.ui.chooseSurface": "Выберите интерфейс плагина",
   "settings.plugins.store.ui.preview": "Увеличить превью",
   "settings.plugins.store.ui.capability":
@@ -5614,6 +5773,15 @@ const ruRU: Record<string, string> = {
   "settings.plugins.updateAll.aborted":
     "Массовое обновление остановлено, так как изменилась область плагинов; обновлено плагинов: {count}",
   "settings.plugins.list.updateAvailable": "Обновить",
+  "settings.plugins.workspaceTrust.pending": "Ожидает доверия",
+  "settings.plugins.workspaceTrust.pendingHint":
+    "Этот плагин задан в конфигурации проекта и не загружается, пока вы ему не доверитесь. После этого новые сеансы запускают его хуки, MCP-серверы, навыки, команды и агентов.",
+  "settings.plugins.workspaceTrust.trust": "Доверять",
+  "settings.plugins.workspaceTrust.trusted":
+    "Плагину {plugin} выдано доверие. Он загрузится в новых сеансах.",
+  "settings.plugins.workspaceTrust.changed":
+    "Объявления плагина {plugin} изменились. Проверьте их и доверьтесь снова.",
+  "settings.plugins.workspaceTrust.failed": "Не удалось доверить плагину {plugin}",
   "settings.plugins.list.versionChanged": "Изменён",
   "settings.plugins.restore": "Восстановить",
   "settings.plugins.restorableBuiltins.title": "Восстановить встроенные плагины",
@@ -5789,7 +5957,7 @@ const ruRU: Record<string, string> = {
   "settings.commands.import.mode.copy": "Копирование",
   "settings.commands.import.mode.symlink": "Символьная ссылка",
   "settings.commands.import.mode.copy.description":
-    "Копирует файл команды в ZCode. Последующие изменения в файле внешнего агента не синхронизируются автоматически.",
+    "Копирует файл команды в XCode. Последующие изменения в файле внешнего агента не синхронизируются автоматически.",
   "settings.commands.import.mode.symlink.description":
     "Создаёт ссылку на файл команды внешнего агента. XCode подхватывает изменения в источнике, но команда зависит от доступности исходного пути.",
   "settings.commands.import.importing": "Импорт команд в XCode",
@@ -5802,7 +5970,12 @@ const ruRU: Record<string, string> = {
   "settings.hooks.review.trust": "Доверять",
   "settings.hooks.review.notice":
     "Хуки могут выполняться вне песочницы, поэтому просим проверить недавно установленные или изменённые хуки",
+  "settings.hooks.review.worktreeNotice":
+    "Доверие применяется к исходному репозиторию {path} и его worktree",
   "settings.hooks.review.unavailable": "Это подключение не может доверять этому хуку.",
+  "settings.hooks.review.scriptUnavailable": "Скрипт отсутствует или не читается",
+  "settings.hooks.review.scriptUnbound":
+    "Доверие распространяется только на эту команду, а не на вызываемые ею скрипты. При изменении скрипта повторное подтверждение не потребуется. Чтобы привязать содержимое, вызывайте скрипт рабочей области напрямую по относительному пути (в Windows — через тип process).",
   "settings.hooks.review.reason.review_superseded": "Проверка обновлена — подтвердите ещё раз",
   "settings.hooks.review.reason.snapshot_mismatch":
     "Конфигурация хука изменилась — требуется проверка",
@@ -6108,7 +6281,7 @@ const ruRU: Record<string, string> = {
   "chat.message.forking": "Ответвление...",
   "chat.message.fork.unavailable": "Ответвить можно после завершения задачи",
   "chat.message.fork.unsupported": "Текущий агент пока не поддерживает ответвление",
-  "chat.message.fork.failed": "Не удалось ответвить сеанс: {error}",
+  "chat.message.fork.failed": "Не удалось ответвить сеанс. Повторите попытку позже.",
   "chat.message.fork.derivedFrom": "Ответвлено от диалога",
   "chat.message.fork.derivedFromMissing":
     "Ответвлено от старого диалога (данные отслеживания утеряны)",
@@ -6312,59 +6485,22 @@ const ruRU: Record<string, string> = {
   "chat.target.status.paused": "Приостановлена",
   "chat.target.status.budget_limited": "Ограничена бюджетом",
   "chat.target.status.complete": "Выполнена",
-  "chat.target.pause": "Приостановить цель",
-  "chat.target.resume": "Возобновить цель",
+  "chat.target.elapsed": "Прошло {duration}",
+  "chat.target.pause": "Приостановить",
+  "chat.target.resume": "Возобновить",
   "chat.target.clear": "Сбросить цель",
-  "chat.summaryPanel.title": "Статус",
   "chat.summaryPanel.duration.hours": "ч",
   "chat.summaryPanel.duration.minutes": "мин",
   "chat.summaryPanel.duration.seconds": "с",
-  "chat.summaryPanel.showMini": "Свернуть в капсулу",
-  "chat.summaryPanel.showPanel": "Развернуть статус",
-  "chat.summaryPanel.displayMode": "Режим отображения панели статуса",
-  "chat.summaryPanel.displayModeAuto": "Разворачивать автоматически",
-  "chat.summaryPanel.displayModeExpanded": "Всегда развёрнута",
-  "chat.summaryPanel.displayModeCollapsed": "Всегда свёрнута",
-  "chat.summaryPanel.runningBackgroundTasks": "Фоновые задачи в работе",
-  "chat.summaryPanel.runningBackgroundTasksMiniValue": "В фоне: {count}",
-  "chat.summaryPanel.runningBackgroundTasksMiniValuePlural": "В фоне: {count}",
   "chat.summaryPanel.stopRunningBackgroundTask": "Остановить фоновую задачу",
   "chat.summaryPanel.stopRunningSubagent": "Остановить работающего субагента",
   "chat.summaryPanel.stopSubagentFailed": "Не удалось остановить субагента. Повторите попытку.",
   "chat.summaryPanel.openRunningSubagentSession": "Открыть сеанс субагента",
-  "chat.composer.backgroundWorks.tooltipTerminal": "Открыть запущенные терминалы",
-  "chat.composer.backgroundWorks.tooltipAgent": "Открыть запущенных агентов",
-  "chat.composer.backgroundWorks.tooltipWorkflow": "Открыть запущенные рабочие процессы",
-  "chat.composer.backgroundWorks.tooltipWorkflowDetails": "Открыть сведения о рабочем процессе",
-  "chat.composer.backgroundWorks.tooltipMixed": "Открыть запущенные терминалы и агентов",
-  "chat.composer.backgroundWorks.ariaLabel":
-    "Открыть фоновые задачи: Bash — {bashCount}, рабочие процессы — {workflowCount}, субагенты — {subagentCount}, всего — {count}",
   "chat.summaryPanel.goalIterationValue": "Итерация {count}",
-  "chat.summaryPanel.todoGoalIterationGroup": "Итерация {count}",
-  "chat.summaryPanel.todoSessionGroup": "Сеанс",
-  "chat.statusPanel.environment": "Инструменты Git",
-  "chat.statusPanel.changes": "Изменения",
-  "chat.statusPanel.branch": "Ветка",
-  "chat.statusPanel.commitPush": "Коммит / Push",
-  "chat.statusPanel.clean": "Чисто",
-  "chat.statusPanel.goal": "Цель",
-  "chat.statusPanel.sessionPlans": "Планы",
-  "chat.statusPanel.planFallback": "План",
-  "chat.statusPanel.openPlan": "Открыть план: {title}",
-  "chat.statusPanel.todo": "Прогресс",
-  "chat.statusPanel.todoCompletedExpanded": "Скрыть выполненные ({count})",
-  "chat.statusPanel.todoCompletedFold": "Выполнено: {count}",
-  "chat.statusPanel.todoEarlierFold": "Ранее: {count}",
-  "chat.statusPanel.todoLaterFold": "Далее: {count}",
-  "chat.statusPanel.todoWaitingExpanded": "Скрыть ожидающие ({count})",
-  "chat.statusPanel.todoWaitingFold": "Ожидают: {count}",
-  "chat.statusPanel.terminals": "Терминалы",
-  "chat.statusPanel.agents": "Агенты",
-  "chat.statusPanel.workflows": "Рабочие процессы",
-  "chat.statusPanel.runningStatusValue": "В фоне: {count}",
-  "chat.statusPanel.runningStatusValuePlural": "В фоне: {count}",
-  "chat.statusPanel.runningAgentsValue": "Выполняется: {count}",
-  "chat.statusPanel.runningAgentsValuePlural": "Выполняется: {count}",
+  "chat.changeSummary.latest": "Последние изменения файлов",
+  "chat.changeSummary.retry": "Не удалось загрузить. Повторить",
+  "chat.changeSummary.separateEdits": "Отдельные изменения",
+  "chat.statusPanel.viewAllChanges": "Просмотреть все изменения",
   "chat.statusPanel.runningStop": "Остановить",
   "chat.toolbar.connection.switchFailed":
     "Не удалось переключить подключение. Выберите снова, чтобы повторить.",
@@ -6395,8 +6531,12 @@ const ruRU: Record<string, string> = {
     "Выполняется задача. Завершите её, прежде чем переключать провайдера моделей.",
   "chat.toolbar.modelSwitch.lockedByRunningTask.short": "занято",
   "chat.goal.runningBlocked": "Задайте цель после завершения текущей задачи.",
+  "chat.goal.emptyObjective": "Введите цель после /goal.",
+  "chat.goal.unsupportedCommand":
+    "Эта команда Goal здесь не поддерживается. Используйте /goal <цель> или /goal resume.",
   "chat.goal.planModeBlocked":
     "Цель недоступна в режиме планирования. Смените режим, чтобы продолжить.",
+  "chat.slash.app.plan.label": "Режим планирования",
   "chat.slash.app.plan.description": "Включить режим планирования",
   "chat.compact.runningBlocked": "Сожмите контекст после завершения текущей задачи.",
   "chat.compact.queued": "Сжатие поставлено в очередь и будет выполнено по порядку.",
@@ -7337,6 +7477,14 @@ const ruRU: Record<string, string> = {
   "chat.attachments.maxFiles": "Максимум вложений: {count}",
   "chat.attachments.maxFileSize": "Размер вложения — не более {sizeMb} МБ",
   "chat.attachments.readFailed": "Не удалось прочитать вложение: {message}",
+  "chat.attachments.unreadable.missingContent":
+    "Во вложении {filename} нет читаемого содержимого. Добавьте его снова.",
+  "chat.attachments.unreadable.malformedData":
+    "Данные вложения {filename} имеют неверный формат. Добавьте его снова.",
+  "chat.attachments.unreadable.readFailed":
+    "Не удалось прочитать вложение {filename}. Добавьте его снова.",
+  "chat.attachments.clipboardText.unsupported":
+    "На этой платформе нельзя превратить вставленный текст во вложение",
   "chat.attachments.missingInlineImageContent":
     "У вложенного изображения {filename} отсутствует содержимое. Добавьте его снова.",
   "chat.attachments.missingInlinePdfContent":
@@ -7356,6 +7504,8 @@ const ruRU: Record<string, string> = {
   "chat.attachments.preview.openText": "Открыть текстовое вложение",
   "chat.attachments.topicHistory": "История темы · сообщений: {count}",
   "chat.attachments.preview.openPdf": "Открыть превью PDF",
+  "chat.attachments.preview.openFile": "Открыть превью файла",
+  "chat.attachments.preview.attachmentUnavailable": "Это вложение больше недоступно для просмотра.",
   "chat.attachments.preview.title": "Превью изображения",
   "chat.attachments.preview.pdfLoading": "Загрузка превью PDF…",
   "chat.attachments.preview.pdfUnavailable": "Этот PDF больше недоступен для просмотра.",
@@ -7451,6 +7601,8 @@ const ruRU: Record<string, string> = {
   "chat.slash.emptyResults": "Нет подходящих слеш-команд",
   // Errors
   "chat.error.connectionLost": "Соединение с агентом потеряно",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "Среда выполнения агента ZCode была освобождена, переподключиться не удалось",
   "chat.error.processExited": "Процесс агента неожиданно завершился",
   "chat.error.dismiss": "Скрыть ошибку",
   "chat.error.retry": "Повторить",
@@ -7834,7 +7986,6 @@ const ruRU: Record<string, string> = {
   "feedback.time.daysAgo": "{count} дн. назад",
   "feedback.time.submittedAt": "Отправлено {time}",
   "feedback.title.fallback": "Отзыв пользователя",
-  "feedback.submit.notReported": "Не указано",
   "feedback.tickets.newFeedback": "Новый отзыв",
   "feedback.tickets.backToList": "Назад к списку",
   "feedback.tickets.empty.title": "Отзывов пока нет",
@@ -8067,6 +8218,8 @@ const ruRU: Record<string, string> = {
   "feedback.submit.submitting": "Отправка",
   "feedback.submit.submit": "Отправить отзыв",
   "feedback.submit.screenshotLimit": "Максимум скриншотов: {count}",
+  "feedback.submit.screenshotReadFailed":
+    "Не удалось прочитать снимок экрана {filename}. Добавьте его снова.",
   "feedback.featureRequest.title": "Предложить функцию",
   "feedback.featureRequest.descriptionLabel": "Описание запроса",
   "feedback.featureRequest.descriptionPlaceholder":
@@ -8271,6 +8424,8 @@ const ruRU: Record<string, string> = {
   "automations.runNowQueued": "Запущено — скоро начнётся",
   "automations.runNowAlreadyRunning": "Запуск уже выполняется",
   "automations.runNowFailed": "Не удалось запустить",
+  "automations.runNowHostMismatch":
+    "Задача принадлежит другому устройству и не может быть запущена здесь",
   "automations.error.create": "Не удалось создать задачу. Повторите попытку.",
   "automations.error.createLimit":
     "Можно хранить не более {limit} запланированных задач, включая приостановленные, завершённые и с ошибкой. Удалите одну, прежде чем создавать новую.",
@@ -8576,7 +8731,7 @@ const ruRU: Record<string, string> = {
   "cuaPermission.tools.agentUpdateRequired":
     "Подключённый агент слишком старый для безопасной проверки готовности. Обновите или перезапустите его и проверьте снова.",
   "cuaPermission.tools.untrustedRuntime":
-    "Инструменты Computer Use найдены, но они получены не из проверенного плагина ZCode. Проверьте установку плагина и повторите проверку.",
+    "Инструменты Computer Use найдены, но они получены не из проверенного плагина XCode. Проверьте установку плагина и повторите проверку.",
   "cuaPermission.perm.accessibility": "Универсальный доступ",
   "cuaPermission.perm.accessibility.purpose":
     "Чтение и управление элементами интерфейса + эмуляция ввода",
@@ -8741,6 +8896,8 @@ const ruRU: Record<string, string> = {
   "remoteSync.dependency.missingSkills": "На удалённом устройстве нет навыков: {names}",
   "remoteSync.dependency.nameSeparator": ", ",
   "remoteSync.dependency.groupSeparator": "; ",
+  "remoteSync.subagents.builtInModelFollowMain": "Встроенный · Как основная модель",
+  "remoteSync.subagents.targetModelFollowMain": "Удалённо: как основная модель",
   "remoteSync.subagents.builtInModel": "Встроенный · Модель {model}",
   "remoteSync.subagents.builtInModelWithReasoning":
     "Встроенный · Модель {model} · Уровень рассуждения {level}",
@@ -8784,6 +8941,12 @@ const ruRU: Record<string, string> = {
   "remoteSync.providers.error.hostExecutionFailed":
     "Синхронизацию не удалось выполнить на этом устройстве",
   "remoteSync.providers.error.unknown": "Неизвестная ошибка",
+  "conversationShare.warning.summary":
+    "Опубликовано. Пропущено файлов: {count}, они не включены в ссылку.",
+  "conversationShare.partial.preflightSkipped":
+    "Файлов не будет включено в публикацию: {count}. Если продолжить, они будут пропущены.",
+  "chat.selections.limit.count": "Можно добавить не более 8 аннотаций.",
+  "feedback.submit.notReported": "Не указано",
 };
 
 export default ruRU;

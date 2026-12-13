@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveSettingsHomeDir } from "@zcode/services/node";
 
 interface ChromiumHardwareAccelerationApp {
   disableHardwareAcceleration(): void;
 }
 
-function resolveChromiumHardwareAccelerationSettingsFile(homePath: string = homedir()): string {
+function resolveChromiumHardwareAccelerationSettingsFile(
+  homePath: string = resolveSettingsHomeDir(),
+): string {
   return join(homePath, ".xcode", "v2", "setting.json");
 }
 

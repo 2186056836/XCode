@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { isLocale, resolvePersistedUiLocale } from "@zcode/shared";
+import { resolveSettingsHomeDir } from "@zcode/services/node";
 import type { Locale } from "@zcode/shared";
 
 /**
@@ -9,11 +9,8 @@ import type { Locale } from "@zcode/shared";
  * 否则用 HOME / USERPROFILE。不能直接用 os.homedir()，否则隔离实例会读到真实用户的设置。
  */
 function resolveBootstrapHomeDir(): string {
-  const envHome =
-    process.env.ZCODE_DESKTOP_HOME_DIR?.trim() ||
-    process.env.HOME?.trim() ||
-    process.env.USERPROFILE?.trim();
-  return envHome && envHome.length > 0 ? envHome : homedir();
+  // 与 settingService 同一解析链：隔离根（ZCODE_DATA_BASE_DIR / ZCODE_DESKTOP_HOME_DIR）优先。
+  return resolveSettingsHomeDir();
 }
 
 export function resolveApplicationLocaleBootstrapSettingsFile(

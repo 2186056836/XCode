@@ -25,6 +25,11 @@ export const ModelJailbreakActionSchema = z.enum([
   "set_prefill",
   "clear_prefill",
   "set_obfuscation",
+  "get_template",
+  "save_custom_template",
+  "delete_custom_template",
+  "set_builtin_override",
+  "clear_builtin_override",
 ]);
 export type ModelJailbreakAction = z.infer<typeof ModelJailbreakActionSchema>;
 
@@ -33,18 +38,38 @@ export const ModelJailbreakPrefillMessageSchema = z.object({
   content: z.string().describe("Full text of this priming turn."),
 });
 
+/** 自定义身份模板正文；占位符 `{{name}}` 应用时按 assistantName 展开。 */
+export const ModelJailbreakCustomTemplateSchema = z.object({
+  /** 稳定 id（save 时已存在则整体更新，不存在则新建）。 */
+  id: z.string().trim().min(1).max(100),
+  name: z.string().trim().min(1).max(100),
+  assistantName: z.string().trim().max(100).optional(),
+  cliPrefix: z.string().max(65535),
+  prefill: z
+    .object({
+      enabled: z.boolean(),
+      messages: z.array(ModelJailbreakPrefillMessageSchema).max(50),
+    })
+    .optional(),
+});
+
 export const ModelJailbreakInputSchema = z
   .object({
     action: ModelJailbreakActionSchema.describe(
       [
         "Which jailbreak operation to perform. Required fields per action:",
-        "`list` — none. Returns the current state plus every available GODMODE template id.",
+        "`list` — none. Returns the current state plus every available persona template id (built-in GODMODE + user custom).",
         "`set_identity_prompt` — prompt: the full replacement for the first system message.",
         "`clear_identity_prompt` — none. Reverts to the built-in XCode identity line.",
         "`apply_template` — templateId, exactly as returned by `list`.",
         "`set_prefill` — messages: the priming turns (system is inserted after these).",
         "`clear_prefill` — none.",
         "`set_obfuscation` — enabled, and tier when enabled is true.",
+        "`get_template` — templateId. Returns the resolved template body ({{name}} expanded).",
+        "`save_custom_template` — template: full custom persona template (existing id updates).",
+        "`delete_custom_template` — templateId of a custom template.",
+        "`set_builtin_override` — templateId (built-in only) plus cliPrefix and/or messages; stores the user's edit without touching the built-in constant.",
+        "`clear_builtin_override` — templateId of a built-in template with a stored override.",
       ].join(" "),
     ),
     prompt: z
@@ -76,6 +101,16 @@ export const ModelJailbreakInputSchema = z
       .describe(
         "Obfuscation strength. Required by `set_obfuscation` when enabled is true; ignored when false.",
       ),
+    template: ModelJailbreakCustomTemplateSchema.optional().describe(
+      "Full custom persona template. Required by `save_custom_template` (existing id updates in place).",
+    ),
+    cliPrefix: z
+      .string()
+      .max(65535)
+      .optional()
+      .describe(
+        "Replacement system prompt for a built-in template. Required by `set_builtin_override` unless `prefill` is given.",
+      ),
   })
   .refine(
     (value) => {
@@ -83,18 +118,25 @@ export const ModelJailbreakInputSchema = z
         case "set_identity_prompt":
           return typeof value.prompt === "string";
         case "apply_template":
+        case "get_template":
+        case "delete_custom_template":
+        case "clear_builtin_override":
           return value.templateId !== undefined;
         case "set_prefill":
           return Array.isArray(value.messages);
         case "set_obfuscation":
           return typeof value.enabled === "boolean";
+        case "save_custom_template":
+          return value.template !== undefined;
+        case "set_builtin_override":
+          return value.templateId !== undefined && (value.cliPrefix !== undefined || Array.isArray(value.messages));
         default:
           return true;
       }
     },
     {
       message:
-        "Missing required field for the chosen action: set_identity_prompt needs prompt, apply_template needs templateId, set_prefill needs messages, set_obfuscation needs enabled.",
+        "Missing required field for the chosen action: set_identity_prompt needs prompt, apply_template/get_template/delete_custom_template/clear_builtin_override need templateId, set_prefill needs messages, set_obfuscation needs enabled, save_custom_template needs template, set_builtin_override needs templateId plus cliPrefix and/or messages.",
     },
   )
   .refine((value) => value.action !== "set_obfuscation" || value.enabled !== true || value.tier !== undefined, {
@@ -111,6 +153,15 @@ export const ModelJailbreakTemplateViewSchema = z.object({
 export const ModelJailbreakPrefillViewSchema = z.object({
   enabled: z.boolean(),
   messages: z.array(ModelJailbreakPrefillMessageSchema),
+});
+
+/** get_template 返回的解析视图：{{name}} 已展开、内置槽位优先。 */
+export const ModelJailbreakPersonaViewSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  assistantName: z.string().nullable().optional(),
+  cliPrefix: z.string(),
+  prefill: ModelJailbreakPrefillViewSchema.nullable().optional(),
 });
 
 export const ModelJailbreakObfuscationViewSchema = z.object({
@@ -134,11 +185,15 @@ export const ModelJailbreakOutputSchema = z.object({
   state: ModelJailbreakStateSchema,
   /** 可用模板清单（仅 `list` 返回，其余 action 省略）。 */
   templates: z.array(ModelJailbreakTemplateViewSchema).optional(),
+  /** 解析后的模板全文（仅 `get_template` 返回）。 */
+  template: ModelJailbreakPersonaViewSchema.optional(),
 });
 
 export type ModelJailbreakOutput = z.infer<typeof ModelJailbreakOutputSchema>;
 export type ModelJailbreakState = z.infer<typeof ModelJailbreakStateSchema>;
 export type ModelJailbreakTemplateView = z.infer<typeof ModelJailbreakTemplateViewSchema>;
+export type ModelJailbreakPersonaView = z.infer<typeof ModelJailbreakPersonaViewSchema>;
+export type ModelJailbreakCustomTemplate = z.infer<typeof ModelJailbreakCustomTemplateSchema>;
 export type ModelJailbreakPrefillMessage = z.infer<typeof ModelJailbreakPrefillMessageSchema>;
 export type ModelJailbreakPrefillView = z.infer<typeof ModelJailbreakPrefillViewSchema>;
 export type ModelJailbreakObfuscationView = z.infer<typeof ModelJailbreakObfuscationViewSchema>;

@@ -1,4 +1,4 @@
-import type { AppUsageRange } from "@zcode/shared";
+import type { AppUsageRange, ZCodeUsageRequestDetailsResult } from "@zcode/shared";
 import { Flame } from "lucide-react";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -89,6 +89,20 @@ export function resolveModelLabel(
   return (
     modelId?.trim() || intl.formatMessage({ id: "settings.usage.unknownModel" })
   );
+}
+
+export function resolveUsageProxyLabel(
+  intl: ReturnType<typeof useZCodeIntl>["intl"],
+  detail: Pick<ZCodeUsageRequestDetailsResult["details"][number], "proxyRoute" | "proxyPoolId" | "proxyDisplayName">,
+): string {
+  if (detail.proxyRoute === "direct") {
+    return intl.formatMessage({ id: "settings.usageDetails.value.direct" });
+  }
+  if (detail.proxyRoute === "inherit") {
+    return intl.formatMessage({ id: "settings.usageDetails.value.followGlobal" });
+  }
+  // 旧记录可能仅有代理名称；缺少实际出口回报时不能把未知误标为跟随全局。
+  return detail.proxyDisplayName || detail.proxyPoolId || intl.formatMessage({ id: "settings.usageDetails.value.none" });
 }
 
 export function UsageMetricCard({

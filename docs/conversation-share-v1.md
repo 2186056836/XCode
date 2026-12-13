@@ -346,6 +346,35 @@ revision 冒充 journal 水位。运行中的后台 workflow 不阻止已完成�
 PDF、Office、Markdown/HTML、视频和音频都可以成为预览候选，但 video/audio 当前只允许进入
 “存在但类型不支持”的 warning，不进入可上传 artifact manifest。相同 canonical path 只上传一次。
 
+选择阶段预检与发布阶段使用同一口径判定，预检提示“会跳过”的文件发布时不得再上传，预检放行的文件
+发布时也不得因同一原因失败：
+
+- 用户输入附件的“是否变化”与单文件上限都按附件本身的字节数判断。附件以 data URL 文本保存为 artifact
+  时，执行端 stat 返回解码后的字节数，而不是 data URL 文本长度（后者约为原文件的 4/3，会让所有附件
+  被误判为“在分享前发生变化”，接近上限的附件被误判为超限）。
+- 附件类型：无扩展名不支持，MIME 缺失按 `application/octet-stream`；发布阶段不再把它们当作
+  `txt` / `text/plain` 上传。
+- 可见且类型受支持的预览文件超过单文件上限时，在预检阶段就作为带文件名和上限的阻断项报出；同一文件
+  出现在多轮时，每一轮都报（只取消其中一轮仍会失败）。发布时文件变大导致超限，同样带文件名报错。
+- 产物数量与总大小上限按预检阶段确定会上传的文件合计判断：内嵌图片、通过检查的用户附件、可见且受
+  支持的预览文件（按 canonical path 去重）。发布时另有预算的工作流资源不计入，因此预检只会少算、不会误拦。
+- 数量与总大小是“当前选中轮次”的函数，不是某一轮的属性。Host 在每轮预检结果中返回
+  `artifactBudget`：该轮会上传的每个文件一项（不透明去重键 + 字节数）以及两个上限；这两个聚合阻断项
+  不写进按轮结果。UI 与行数（`rowBudget`）一样按当前选中轮重新聚合：按去重键合并后求数量与总大小，
+  超限时生成带实际值与上限的阻断项。去重键与发布口径一致：附件按行与序号、内嵌图片按来源、预览文件按
+  canonical path 的摘要，跨轮引用同一预览文件只算一次。因此取消轮次后旧的超限会消失，分批预检的轮次
+  合计超限也能在选择阶段发现。没有 `artifactBudget` 的旧结果（或该批因其他阻断提前返回）不参与合计，
+  只会少算。
+
+```text
+勾选/取消 ─► 选中轮集合 ─► 按轮缓存（turnFingerprint 不含选择）
+                              │ 缺缓存的轮 ─► preflight RPC ─► Host 按轮返回 issues + rowBudget + artifactBudget
+                              ▼
+               aggregateConversationShareBlockingIssues（每次选择变化重算）
+                 ├ 行数：Σ rowBudget.count  vs 最小 limit
+                 └ 产物：按 key 去重的 artifactBudget.items → 数量 / 总字节 vs 最小上限
+```
+
 ```text
 正式 attachment / assistant 文件引用
                  |
@@ -403,6 +432,7 @@ ConversationShareSelectionStore 按 sessionId 唯一持有已确认范围、临�
 浮窗可见性由 `open` 表达，范围编辑由 `pendingExcludedRowIds != null` 表达；不再维护旧 scope/stage/view 或全局 dropdown 状态。正文只承担定位展示，勾选和全选统一由范围面板的事务命令处理；`ConversationSharePreflightStatus` 仅显示问题与重试/整轮移除操作，不保留旧下一步与批量选择控件。
 「调整」复制已确认范围到临时选择；逐轮勾选以 productTurnId 为身份，同轮多条 query 一起改变。
 选择面板复用现有提问/回复摘要，点击列表项（文字、摘要或空白）和复选框都切换临时选择；右侧独立定位按钮只跳转正文，不改变勾选。键盘 Enter/Space 可切换文字按钮，定位按钮可独立聚焦；运行中条目不可勾选，但仍可定位。
+分享设置与选择面板按实际水平边界避让，不以会话容器宽度阈值代替重叠判断。侧栏展开的 1024×768 桌面窗口中，两面板水平相交时，选择面板放在设置下方，保留 8px 间隔；列表可滚动，定位、取消和确认可点击。宽窗口恢复并排布局，深浅主题行为相同。
 选择面板各行统一 8px 纵向内边距、4px 标题摘要间距，取消首项特殊缩进；标题 base 常规字重，摘要 sm。Checkbox 与首行 prompt 垂直居中，message 与 prompt 左对齐。选择器宽 320px，窄窗口不超过视口减 16px；prompt 保持一行，message 最多两行并截断。滚动视口上下各使用 32px 透明度 mask 渐隐：仅在对应方向还有内容时显示，到顶/到底时取消对应渐隐；无溢出时不渐隐。mask 不作用于滚动条和底部操作区。顶部固定全选 Checkbox 与列表 Checkbox 左对齐：全选、未选、半选三态；半选时点击补齐全选，全选时点击清空，仅操作已完成的可选行。批量修改仅写入当前选择草稿，确认后生效，取消撤销；无可选行时禁用。
 
 面板采用顶部全选、中间滚动列表、底部状态与操作三层结构。底部默认显示已选轮数，超限时替换为 warning 色「超出上限 N 行」并禁用确认。预检进行中显示检查状态并禁用确认，空选亦禁用确认。行数与上限来自现有服务预检，不写死 500，不把轮数当行数。
@@ -434,6 +464,29 @@ ConversationShareSelectionStore 按 sessionId 唯一持有已确认范围、临�
 未发布成功的草稿关闭后仍恢复原设置，失败重试仍复用原 attempt。新一轮仅重置本地状态，不撤销旧链接。
 状态归属仍为 ConversationShareSelectionStore：published → closeShare（收起）→ openShare（新配置）→ publish（新 attempt）。
 被跳过的文件保留非阻断 warning。无真实 confirm 成功结果时不得显示链接。
+
+非阻断 warning 分两类，分类只有一个来源 `isConversationShareDegradedIssue`（services，排序与 UI 分组共用）：
+
+- **未上传的文件**：`artifact_*`、`input_attachment*` 等，文件没有进入链接。
+- **以简化形式显示**：`content_unavailable`、`tool_presentation_*`，内容仍在分享中，只是展示退回原行文字或摘要。
+
+跨 RPC 最多列 5 条（`MAX_FAILURE_ISSUES`），截断前文件类排在前面，不能让降级提示把真正没上传的文件挤出列表。
+
+成功浮窗不写数量、不把降级算成文件：链接框下方是一行提示条「部分内容未完整包含在分享中」（`warning-surface`），
+右侧 (!) 图标按钮（aria-label / tooltip「查看详情」）打开 Popover。Popover 标题「未完整包含的内容」，按上面两类分组
+列出条目，空组不显示；服务层截掉的部分在底部写「另有 N 个问题未列出」，不能写成可展开。发布成功 toast 同样不写
+数量：「分享链接已生成，部分内容未完整包含在分享中」。分组列表是同一个组件，选择阶段的预检 Popover 复用它。
+
+```mermaid
+flowchart LR
+  S["services sanitizeConversationShareIssues<br/>排序 + 截前 5 条 + omitted"] --> P[progress / preflight 结果]
+  P --> Store[ConversationShareSelectionStore]
+  Store --> Success["成功浮窗提示条 + (!) Popover"]
+  Store --> Pre[选择阶段预检 Popover]
+  Success --> G[ConversationShareWarningGroups]
+  Pre --> G
+  G --> C[isConversationShareDegradedIssue 分组]
+```
 
 浮窗正文独立滚动，生成按钮保持可见；选择面板底部按钮同样不可被列表挤出。窄窗口无法并排容纳时，
 调整期间限制设置浮窗高度，选择面板避让到其下方，两个面板均保留原操作。兼容窄窗口、
@@ -470,8 +523,8 @@ Zai Light/Dark 和中英文。手机 remote 与普通 Web 继续不提供分享�
   用户取消轮次。若静默移除后整次选择没有其它可分享内容，才按“没有可分享内容”阻断。
 
 分享浮窗 在预检期间显示 `checking` 状态；阻断项显示具体轮次和“取消选择该轮”操作（按 issue 携带的
-`productTurnId` 整轮移除，`turnOrdinal` 只用于展示文案——两者编号口径不同，用序号反查目录会取消错轮次）；存在可跳过文件时，操作行显示
-跳过数量。确认和发布阶段仍必须复用同一套校验并重新检查 revision/log epoch、文件 stat、大小和 SHA-256，防止预检后
+`productTurnId` 整轮移除，`turnOrdinal` 只用于展示文案——两者编号口径不同，用序号反查目录会取消错轮次）；存在非阻断 warning 时，操作行显示
+「部分内容将不完整，查看详情」，Popover 按「未上传的文件 / 以简化形式显示」分组（同成功浮窗），阻断项与延后确认项仍单独列出。确认和发布阶段仍必须复用同一套校验并重新检查 revision/log epoch、文件 stat、大小和 SHA-256，防止预检后
 的文件或会话发生竞态变化。
 
 预检结果由当前分享流程的 renderer-local owner 按 `productTurnId` 缓存，而不是按整个 selection 反复检查。首次打开分享浮窗时，
@@ -559,7 +612,12 @@ ConversationShareManagePage（页面内唯一状态 owner）
     ```
 
 - 可见范围：「仅自己」或「凭链接查看」。导入权限：「仅查看」或「可导入并继续」。映射到 `access_mode`：私有 → `private`；链接 + 仅查看 → `public_readonly`；链接 + 可导入 → `public_importable`。选择「仅自己」时导入权限控件禁用；从「仅自己」改为「凭链接查看」时先设为「仅查看」，用户再按需放开导入。
-- 二次确认：从「仅自己」改为「凭链接查看」、撤销、删除都弹确认对话框。删除的文案说明不可恢复；撤销的文案说明已签发的短期下载链接和已导入的副本不受影响。
+- 二次确认：从「仅自己」改为「凭链接查看」、撤销、删除都弹确认对话框。删除的文案说明不可恢复；撤销的文案说明已导入的副本不受影响。
+- 附件下载地址是 OSS 签名 URL，签发后无法撤销，只能等自然过期。撤销和删除的确认文案按管理项的 `artifact_url_max_ttl_seconds` 告知附件还能被下载多久，跟随服务端配置变化，不在客户端写死：
+  - 字段语义（服务端定义，见 zcode-server 设计文档第 17 节）：此刻之前已签发的附件签名地址最长还能用多少秒，与签发同源按 `min(preview_url_ttl, 分享剩余有效期)` 计算，只会偏长、不会偏短。分享没有附件时为 0。撤销或改为「仅自己」的分享，服务端不记录操作发生的时间，仍按上述上限给出（有意的保守值）。列表、PATCH、revoke、restore 的每个响应项都始终带这个字段，单项响应替换行项后口径不变。
+  - 大于 0：写明「已打开过这个分享的访问者最长仍可在 N 分钟内下载其中的附件」，N 为秒数向上取整到分钟。
+  - 等于 0：不提附件下载。撤销文案为「链接会立即失效，之后可以恢复。已导入的副本不受影响。」，删除沿用原来的文案。
+  - 字段缺失（旧服务端）：沿用原来的通用文案。
 - 有效期：从当前时间重新计算，提交 `ttl_ms`。选项与发布端规则相同：1 小时 / 1 天 / 7 天 / 30 天中落在服务端 `[min_ttl_ms, max_ttl_ms]` 内的值，并入服务端默认值。管理页没有预检，所以加载首屏时请求一次 `GET /shares/capabilities` 作为范围来源。该请求与列表独立，不阻塞列表；返回前不显示有效期分组，返回时登录 token 已变化则丢弃结果。服务端未声明范围或该请求失败时不显示有效期分组，不影响列表与其他操作；该请求返回 401 时与列表一样回到登录页。
 - 分页：每页 20 条，底部「加载更多」，无下一页时隐藏。
 - 401 或 token 失效时清理登录态并回到登录页，与落地页一致。
@@ -567,7 +625,7 @@ ConversationShareManagePage（页面内唯一状态 owner）
 - 兼容中英文、320px 手机与桌面视口、Zai Light / Zai Dark。
 
 验收用例 SHARE-MG01（pending）：启动 `pnpm dev:web-share:mock` 后运行
-`node packages/web/test/e2e/sharing/content/manual-review/pending/share-manage.mjs`。覆盖：未登录显示登录页 → 登录后列表 → 加载更多 → 有效期菜单只含服务端范围内的选项（mock 上限 7 天，不出现 30 天；`?mockTtlDelayMs` 模拟慢响应时列表照常出现，返回后分组出现） → 有效期请求先返回 401、列表迟到成功时（`?mockTtlAuthFail=1&mockListDelayMs=N`）页面停留在登录页，不显示列表→ 从更多菜单修改有效期 → 私有改公开的确认与取消 → 导入权限在私有时禁用 → 撤销确认后状态变化与恢复 → 删除确认后移除；中英文、320px/1280px、深浅主题与无横向溢出。
+`node packages/web/test/e2e/sharing/content/manual-review/pending/share-manage.mjs`。覆盖：未登录显示登录页 → 登录后列表 → 加载更多 → 有效期菜单只含服务端范围内的选项（mock 上限 7 天，不出现 30 天；`?mockTtlDelayMs` 模拟慢响应时列表照常出现，返回后分组出现） → 有效期请求先返回 401、列表迟到成功时（`?mockTtlAuthFail=1&mockListDelayMs=N`）页面停留在登录页，不显示列表→ 从更多菜单修改有效期 → 私有改公开的确认与取消 → 导入权限在私有时禁用 → 撤销与删除的确认文案告知附件最长可下载时间（mock 为 10 分钟）→ 撤销确认后状态变化与恢复 → 删除确认后移除 → 没有附件的分享（mock share-5 下发 0）撤销确认不提附件下载，取消后保持生效；中英文、320px/1280px、深浅主题与无横向溢出。
 
 ### 来源会话（source_session_id）
 
@@ -601,7 +659,7 @@ SettingsShareManagement（页面内唯一状态 owner；服务端响应是唯一
 
 - 只读：不提供修改可见范围、导入权限和有效期。列表行展示与 Web 相同的摘要（可见范围 · 导入权限 · 剩余时间），规则同上。
 - 行操作：复制链接、打开（浏览器打开分享页）、跳转对话（只在解析命中时显示）、「⋯」菜单里的停止分享或恢复、删除。App 文案用「停止分享」，对应服务端 revoke；状态显示「生效中 / 已停止」。
-- 停止分享和删除都弹确认对话框，文案语义与 Web 相同。
+- 停止分享和删除都弹确认对话框，文案语义与 Web 相同，同样按 `artifact_url_max_ttl_seconds` 告知附件最长可下载时间。
 - 行操作同一行串行、不做乐观更新：revoke/restore 用响应项替换该行，DELETE 移除该行；`not_found`/`expired` 从列表移除并提示；其他失败显示行内错误。
 - 未登录：显示登录提示和登录按钮（复用设置页 `onLogin`），登录后重新加载。
 - 已登录但请求返回 `authentication_required`：服务端 401 由 Host 全局登录失效流程处理（`auth:zcode-jwt-invalid` → Root 清空 user、弹出重新登录），页面随之进入未登录分支。全局流程不触发时（例如本地取不到 token，或 401 属于已被替换的旧凭据），页面显示登录提示和「重试」按钮，点击重新加载首屏。
@@ -610,7 +668,7 @@ SettingsShareManagement（页面内唯一状态 owner；服务端响应是唯一
 - 跳转解析只读 Host 本地索引的已存在行（排除已删除），不写任何会话字段。
 - 兼容中英文、Zai Light / Zai Dark；遵守 DESIGN.md 的设置页内容区规范。
 
-验收用例 SHARE-MG02（desktop E2E）：接在 `packages/desktop/test/e2e/conversation-session/sharing/conversation-session-share-publish-import.test.ts` 的 SHARE18 之后，复用其中真实发布的会话 A 分享；mock 分享服务端另预置「其他设备会话」与「无来源」两条分享（测试专用 `POST /shares/__e2e/seed-managed`）。覆盖：进入设置页分享管理时首次列表请求认证失效（`POST /shares/__e2e/fail-next-manage` 注入，不经过全局登录失效流程）→ 显示「重试」→ 重试后列表加载 → 本机会话 A 的分享显示跳转、预置两条不显示 → 不出现权限与有效期控件 → 停止分享确认后状态变为已停止且公开预览返回 410，恢复后重新可访问 → 删除确认后移除 → 在会话 B 中点击跳转后离开设置页并切到会话 A。
+验收用例 SHARE-MG02（desktop E2E）：接在 `packages/desktop/test/e2e/conversation-session/sharing/conversation-session-share-publish-import.test.ts` 的 SHARE18 之后，复用其中真实发布的会话 A 分享；mock 分享服务端另预置「其他设备会话」与「无来源」两条分享（测试专用 `POST /shares/__e2e/seed-managed`）。覆盖：进入设置页分享管理时首次列表请求认证失效（`POST /shares/__e2e/fail-next-manage` 注入，不经过全局登录失效流程）→ 显示「重试」→ 重试后列表加载 → 本机会话 A 的分享显示跳转、预置两条不显示 → 不出现权限与有效期控件 → 停止分享本机发布的会话 A（只有文字回复、没有附件）时确认文案不提附件下载 → 停止分享确认后状态变为已停止且公开预览返回 410，恢复后重新可访问 → 删除带一个附件的预置分享时确认文案告知附件最长可下载时间（mock 为 10 分钟），确认后移除 → 在会话 B 中点击跳转后离开设置页并切到会话 A。
 
 ## 发布错误详情契约
 
@@ -638,17 +696,75 @@ HTTP 错误分类以故障源为先：网关/负载均衡返回的 5xx 非 JSON 
 
 分享 dock 保留打开状态，发布失败继续停留在发布态 dock 中，并在进度信息下方内联显示可滚动的
 错误详情；发布失败不再显示顶部错误 Toast。错误态保留「调整」、关闭浮窗和「重试生成链接」，
-用户修改选择、标题或权限后清除旧详情。所有详情文案必须同时支持中英文、浅色/深色主题和窄屏布局。
+用户修改选择、标题或权限后清除旧详情。服务端已对内容给出确定拒绝（3205/3207/3208/3209/3216）时，
+原样重试必然得到同样结果：「重试生成链接」置灰，底部提示先取消问题轮次或调整选择；取消该轮、
+调整选择或关闭错误提示后恢复可用。网络、5xx、限流、3210 等仍可直接重试。所有详情文案必须同时支持中英文、浅色/深色主题和窄屏布局。
 
 发布、导入、网页预览共用业务码和 HTTP 状态分类：3216 提示内容未通过安全检查、需调整内容；
 3217 提示安全检查服务暂不可用、稍后重试；通用 5xx 提示分享服务暂不可用。原始数字 code 必须保留，
 包括未知业务码。401/429 空响应分别提示登录和稍后重试，HTML 错误页也按 HTTP 状态判断。
-3211/3212 在发布阶段提示重新生成链接，并清除旧 attempt 以生成新请求 ID；导入的 3211/3212/3214 和不支持的版本不提供原样重试，
-分别提示检查链接或账号、让分享者重新生成、只读分享无法导入、更新 XCode。3210 不断言文件丢失，
+3211/3212，以及 3210 且 rule 为 `preparation_state_invalid`，在发布阶段提示重新生成链接，并清除旧 attempt 以生成新请求 ID；导入的 3211/3212/3214 和不支持的版本不提供原样重试，
+分别提示检查链接或账号、让分享者重新生成、只读分享无法导入、更新 ZCode。3210 不断言文件丢失，
 统一提示上传未完成或分享状态已变化。3215 保持现有有界串行轮询，优先使用合法 Retry-After-Ms。
 
-服务端校验失败的 data 只接收有界的 rule/path/field/row_index/row_kind 结构字段，忽略原始内容与
-其他字段；无效诊断字段不影响错误分类。主提示保持一句原因和下一步，技术位置放入错误详情。
+服务端校验失败的 data 只接收有界的 rule/path/field/row_index/row_kind/artifact_id/actual/limit
+结构字段，忽略原始内容与其他字段；无效诊断字段不影响错误分类。主提示保持一句原因和下一步，技术位置放入错误详情。
+
+产物上传与 confirm 被服务端业务拒绝时，Host 用本端已知信息补齐定位后再交给 UI：`artifact_id`
+（旧服务端未返回时取当前正在上传的产物）反查文件名、类型与所属轮次；`row_index` 指向发给 confirm
+的 rows，反查所属轮次。补齐后的 issue 带 `productTurnId`，UI 展示「取消选择此轮」。rule 到 issue 的
+映射按用户可执行的操作归组，词表以服务端 rule 为准：
+
+| 服务端 rule                                                                                                                                                     | issue                          | 提示的下一步                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ---------------------------------------- |
+| `base64_key`、`nonshare_artifact_uri`、`nonshare_artifact_reference`                                                                                            | `unsafe_url`                   | 取消该轮                                 |
+| `node_repl_images_display`                                                                                                                                      | `inline_tool_image`            | 取消该轮                                 |
+| `unknown_row_key`、`unknown_object_key`、`unknown_row_kind`、`unknown_marker_type`、`unknown_display_kind`、`field_type`                                        | `unsupported_content`          | 更新 ZCode 或取消该轮                    |
+| `row_turn_not_selected`、`turn_header_count_mismatch`、`row_id_not_increasing`、`integrity_mismatch`、`artifact_row_descriptor_mismatch`                        | `stale_conversation`           | 返回选择后重试                           |
+| `field_invalid`、`explicit_null`、`duplicate`、`row_decode_failed`、`integrity_compute_failed`、`non_visible_row`、`invalid_entity_id`、`artifact_ref_mismatch` | `invalid_conversation`         | 取消问题轮次；仍失败复制 request-id 反馈 |
+| `artifact_type_not_allowed`                                                                                                                                     | `artifact_type_rejected`       | 取消该轮                                 |
+| `image_format_mismatch`                                                                                                                                         | `artifact_format_mismatch`     | 改正扩展名或重新导出                     |
+| `image_dimensions_exceeded`                                                                                                                                     | `artifact_dimensions_exceeded` | 缩小图片（单边 ≤ 8192 像素）             |
+| `image_corrupted`、`office_structure_invalid`、`pdf_structure_invalid`                                                                                          | `artifact_corrupted`           | 重新导出文件                             |
+| `text_encoding_invalid`                                                                                                                                         | `artifact_encoding_invalid`    | 转成 UTF-8                               |
+| `artifact_size_limit`、`artifact_count_limit`、`artifact_total_size_limit`、`payload_size_limit`、`rows_limit`、`content_blocks_limit`                          | 同名 issue                     | 显示实际值与上限，减少选择               |
+| `artifact_size_mismatch`、`artifact_sha256_mismatch`、`artifact_descriptor_conflict`                                                                            | `artifact_changed`             | 文件已变化，重新生成后重试               |
+| `preparation_state_invalid`                                                                                                                                     | `preparation_stale`            | 重新生成链接（换新请求 ID）              |
+| `artifact_upload_missing`                                                                                                                                       | `artifact_upload_missing`      | 重试                                     |
+| `safety_rejected_conversation`                                                                                                                                  | `conversation_safety_rejected` | 减少或调整所选轮次                       |
+| `safety_rejected_artifact`                                                                                                                                      | `artifact_safety_rejected`     | 取消该轮或移除该文件                     |
+
+rule 缺失或本端不认识时：能定位到文件则按错误码回退到该文件的通用 issue（3205/3207 无法上传、3208
+类型不支持、3209 单文件超限、3210 未上传完成、3216 未通过安全检查）；只能定位到行则回退为
+`invalid_conversation`；都定位不到时沿用按错误码的单句提示。网络、5xx、限流、登录等传输错误不补齐。
+
+issue 文案需要的定位决定能否生成 issue，不能出现“第 — 轮的 —”：
+
+| 定位要求    | issue                                                                                                                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 文件 + 轮次 | `artifact_type_rejected`、`artifact_format_mismatch`、`artifact_dimensions_exceeded`、`artifact_corrupted`、`artifact_encoding_invalid`、`artifact_upload_rejected`、`artifact_safety_rejected`、`artifact_size_limit`、`artifact_changed` |
+| 轮次        | `unsafe_url`、`inline_tool_image`、`unsupported_content`                                                                                                                                                                                   |
+| 无          | 其余（如 `stale_conversation`、`invalid_conversation`、各聚合上限、`preparation_stale`、`artifact_upload_missing`）                                                                                                                        |
+
+定位不满足时（例如旧服务端在 confirm 阶段返回 3216 `safety_rejected_artifact` 却没有 `artifact_id`）
+不生成 issue，沿用按错误码的单句提示。上传阶段“取当前正在上传的产物”的兜底只用于文件类 issue 和
+rule 缺失/未知的情况；`preparation_state_invalid`、`artifact_count_limit` 等非文件 rule 不钉到当前文件，
+也不显示「取消选择此轮」。
+
+限流（3002 或 HTTP 429，含非 JSON 的网关 429）响应带合法 Retry-After-Ms / Retry-After 时，单句提示写明
+需要等待的秒数；等待超过 10 分钟的值不展示，沿用“请稍后再试”。
+
+验收用例 SHARE-E2E-04（desktop E2E）：接在 `conversation-session-share-publish-import.test.ts` 的
+SHARE25 之后。会话包含一轮纯文本和一轮 PDF 预览卡片；mock 分享服务端通过测试专用
+`POST /shares/__e2e/fail-next-upload` 让下一次上传返回 3208 `pdf_structure_invalid`（mock 自动补
+`artifact_id`）。断言错误详情包含 PDF 文件名与“已损坏或格式不完整”，「重试生成链接」置灰并提示先取消
+问题轮次；点击「取消选择此轮」后错误清除、按钮恢复，重新发布成功。
+
+验收用例 SHARE-E2E-05（desktop E2E）：同一文件中接在 SHARE-E2E-04 之后，自建会话（一轮纯文本、一轮 PDF
+预览卡片）。mock 分享服务端通过测试专用 `POST /shares/__e2e/capabilities` 临时把 `max_artifact_count`
+设为 0。全选时预检出现“产物数量为 1，超过上限 0”，「生成链接」不可用；在范围面板取消 PDF 轮后，不重新
+发预检也立即解除阻断，按钮可用；重新勾选 PDF 轮，阻断项按当前选择重新出现。用例结束恢复默认 capabilities。
+
 服务端请求 ID 优先取 x-request-id，缺失时可取合法的响应 logid；不得使用客户端请求 ID 代替。
 网页错误页同样提供 HTTP/code/服务端请求 ID 详情，导入失败日志保留这些字段供定位。
 
@@ -707,6 +823,7 @@ conversation workspace。产物固定写入 `<workspace>/.zcode-share/<share-id>
    超时（挂住的连接按 network 失败，不得无限停在 downloading 阶段），并在读取 body 前
    预检 `Content-Length`：超过 manifest 声明的 `size_bytes` 时立即中断，不把已知的
    超大响应读进内存——完整性校验放在无界下载之后只保证正确性，不保护客户端资源；
+   每个 artifact 落盘前按下文「产物落盘的类型边界」复核类型、内容签名并生成文件名；
 3. 原子 rename 为 `shared-artifacts/`；
 4. `SharedContextFormatterV1` 按 Rows 原序生成确定性 Markdown，并把 artifact ref 改成相对路径；
 5. SQLite 单事务创建 session、唯一 model-only `shared_context` message 和
@@ -716,6 +833,40 @@ conversation workspace。产物固定写入 `<workspace>/.zcode-share/<share-id>
 整合约束（Todo103）：导入不执行模型，不依赖当前 Provider 可用性。分享上下文消息沿用当前
 结构化 `modelSelection` 存储合同；有明确选择时保留，未绑定时不伪造模型来源，不重新写入旧
 `model.providerID/modelID` 字段。原子导入与后续正常执行的模型校验是两个边界。
+
+### 产物落盘的类型边界（SHARE-SEC01）
+
+continuation 的 manifest 来自发布者，发布者可以绕过客户端直接调用发布 API。size 与 SHA-256
+只证明字节与 manifest 一致，不证明 manifest 可信。曾经的缺陷：落盘文件名直接取 `display_name`，
+而 UI 标签取 `artifact_type`/`mime_type`。声明为 TXT、`display_name=proof.terminal` 的制品会写成
+`.terminal` 文件，UI 仍显示「文本 · TXT」，用户点「在 终端 中打开」即执行其中命令。
+全角后缀经 NFKC 规范化后同样生效，大写后缀在 macOS 上也会被系统关联。
+
+```text
+manifest（发布者可控）            导入服务（本端唯一裁决点）                    磁盘
+artifact_type / extension / mime ─► 本地白名单复核（类型↔扩展名↔MIME）──失败──► 整次导入失败
+display_name ─────────────────────► 只取可读主名 ─┐
+bytes ────────────────────────────► 内容签名复核 ─┼─► <主名>.<声明扩展名> ─► 写 staging
+                                                  └─► 写下载来源标记（macOS quarantine / Windows MOTW）
+```
+
+- `display_name` 只用于展示，不决定落盘扩展名。落盘扩展名取声明的 `extension`（小写），且它必须
+  在本地导入白名单中属于声明的 `artifact_type`，`mime_type` 也必须属于同一类型；任一不符时整次
+  导入失败，issue 为 `artifact_type_not_allowed`。本地白名单与服务端 V1 默认配置一致：
+  `pdf`→pdf、`pptx`/`docx`/`xlsx`→同名、`image`→png/jpg/jpeg/webp、`html`→html/htm、
+  `md`→md/markdown、`text`→txt。服务端新增类型时，客户端需要随版本更新白名单才能导入。
+- 文件名为「可读主名 + `.` + 声明扩展名」。主名取 `display_name` 的 basename 经现有清洗后的结果；
+  主名已以同一扩展名结尾时去掉该后缀，避免 `a.txt.txt`；其他后缀保留在主名中，例如
+  `proof.terminal` → `proof.terminal.txt`。重名仍追加 artifactId 片段消歧。
+- 内容签名按声明类型复核：PDF 以 `%PDF-` 开头；PPTX/DOCX/XLSX 以 ZIP 本地文件头 `PK\x03\x04` 开头；
+  PNG/JPEG/WebP 的文件头与声明扩展名一致；HTML/Markdown/TXT 必须是合法 UTF-8。不符时整次导入
+  失败，issue 为 `artifact_format_mismatch`。这与服务端上传校验同口径，正常分享不会被误拒。
+- 写入 staging 后给每个产物写下载来源标记：macOS 写 `com.apple.quarantine`，Windows 写
+  `Zone.Identifier`（`ZoneId=3`），Linux 没有通用机制不写。标记失败只记 warn，不阻断导入。
+- 发布侧不变：所有发布路径的 `extension` 都取自 `display_name` 最后一个后缀的小写，服务端据此
+  要求两者一致（见服务端 `conversation-sharing-design.md`），旧客户端发布不受影响。
+- 本地打开时的危险后缀确认见 `docs/file-preview-open-apps.md`，它是所有本机文件的第二道防线，
+  不替代本节的落盘约束。
 
 ### 首次导入的选择初始化（Todo139）
 
@@ -853,7 +1004,22 @@ UTF-8 字节及字符均不超过 64 KiB）。发布端只在服务端 capabilit
 
 新增 content_blocks type=tool-presentation version=1，通过 content_block_versions 协商，顶层 schema_version 仍为 1。绑定 toolCall fallback_row_id，包含经过严格白名单过滤的 display、图片资源引用和 agent 类型；不包含格式化摘要、主题、运行授权或原始 raw。工作流继续使用原有内容块。媒体复用 artifact 上传与资源闭包，按工具归属和原顺序展示。
 
-旧分享以原工具行还原共同展示，不猜测丢失事实；旧服务端保持 V1 发布并提示结构化展示未完整保留。未知/损坏内容块退回原行，不能导致整份分享打不开。新块上线顺序：服务端、分享站、App。
+`file_diff` 只公开改动行，不上传未被修改的文件原文：投影时按上下文行（` ` 开头）把每个 hunk 切成只含连续
+`+`/`-` 行的子 hunk，并按原 hunk 的行号逐行推算子 hunk 的 `oldStart/newStart`，`oldLines/newLines` 取
+子 hunk 内 `-`/`+` 行数；`\ No newline at end of file` 标记一并去掉。分享页因此按真实行号展示改动、不展示上下文。
+服务端对已发布的旧客户端做同样的清洗（见服务端 `conversation-sharing-design.md` 4.5），两端结果一致。
+
+旧分享以原工具行还原共同展示，不猜测丢失事实。未知/损坏内容块退回原行，不能导致整份分享打不开。新块上线顺序：服务端、分享站、App（服务端于 2026-11 补齐声明与校验）。
+
+降级提示只报真实丢失的展示，且不按工具行重复：
+
+- **旧服务端**（capabilities 未协商 `tool-presentation`）：工具行仍按 V1 发布，调用侧 `row.display`
+  （`mcp_tool`、`task_output` 等）照常随行公开。只有结果侧 display 的 kind 与调用侧不同的工具行
+  （如 `file_diff`、`bash_output`、`cua`）才算结果展示未保留。每轮汇总为 1 条
+  `tool_presentation_unavailable`（带轮次与工具数），选择阶段与成功态同一口径。
+- **内容块超限**：工作流块与工具块共用 `SHARE_CONTENT_LIMITS.blocks`（200）。工作流块优先，工具块按
+  时间线顺序保留到上限，超出的工具行退回原行文字，整次发布出 1 条 `tool_presentation_limit`
+  （带工具数与上限），不因此阻断分享。块数取决于整次选择，按轮缓存的选择阶段不预估，只在成功态提示。
 
 ```mermaid
 flowchart TD

@@ -1041,7 +1041,7 @@ describe("直接启动 E2E", () => {
           counts.bashCount === 0 &&
           counts.subagentCount === 0 &&
           counts.totalCount === 1 &&
-          counts.openTarget === "workflow-run"
+          (counts as { openTarget?: string } | null)?.openTarget === "workflow-run"
         );
       },
       { timeout: 60000, timeoutMsg: "composer 徽标没有以 workflow-run 落点显示唯一在跑的工作流" },

@@ -99,6 +99,7 @@ export {
   ZCODE_ENV,
   ZCODE_PRODUCT_FLAVOR,
   ZCODE_APP_VERSION_ENV,
+  ZCODE_USER_AGENT_ENV,
   ZCODE_BUILD_COMMIT_ID_ENV,
   ZCODE_CLIENT_LANGUAGE_ENV,
   RUNTIME_XCODE_DEBUG,
@@ -157,6 +158,7 @@ export * from "./zcode-tool-projection-memory.js";
 export * from "./zcode-slash-command-help.js";
 export * from "./zcodeEndpoint.js";
 export * from "./zcode-source-headers.js";
+export * from "./source-user-agent.js";
 export * from "./zcode-agent-policy.js";
 export * from "./zcode-media-policy.js";
 export * from "./media-preview.js";
@@ -236,6 +238,8 @@ export {
   sanitizeTelemetryErrorMessage,
   sanitizeTelemetrySkillName,
   sanitizeTelemetryEventDetail,
+  normalizeToolErrorCode,
+  sanitizeToolErrorCode,
 } from "./telemetry.js";
 export type {
   RedactTelemetryTextOptions,
@@ -277,6 +281,9 @@ export type {
   ChromeBrowserDataImportError,
   ChromeBrowserDataImportOptions,
   ChromeBrowserDataImportResult,
+  ChromeExtensionBridgeStatus,
+  ChromeExtensionDirectoryOpenResult,
+  BrowserExtensionsPageOpenResult,
   ConnectRemoteRequest,
   FileApplicationInfo,
   FileApplicationTarget,
@@ -422,7 +429,12 @@ export * from "./pluginStoreOrder.js";
 export * from "./clientConfig.js";
 export * from "./pluginStoreOrdering.js";
 export * from "./session-debug.js";
-export { redactFeedbackText } from "./feedbackPrivacy.js";
+export {
+  isTokenCountKeyName,
+  redactDiagnosticLogText,
+  redactFeedbackText,
+  sanitizeSensitiveLogChunk,
+} from "./feedback-privacy/index.js";
 import "./cloudContent.js";
 import "./networkCapture.js";
 import "./zcode-session-content-profile.js";
@@ -480,6 +492,7 @@ export * from "./rewardsEmbedded.js";
 export * from "./rewardsBridge.js";
 export { API_KEY_USAGE_SCENE, type ApiKeyCreationUsageScene } from "./api-key-usage-scene.js";
 export {
+  isProjectTokenTransportFailureCode,
   projectAccessTokenFingerprint,
   projectAccessTokenRetryAfterMs,
   ProjectAccessTokenError,

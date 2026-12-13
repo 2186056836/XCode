@@ -42,7 +42,13 @@ describe("shouldIncludeStreamResponseBody", () => {
 });
 
 describe("isOpenCodeGoBaseUrl", () => {
-  it.each(["https://opencode.ai/zen/go/v1", "https://api.opencode.ai/zen/go/v1/"])(
+  it.each([
+    "https://opencode.ai/zen/go/v1",
+    "https://api.opencode.ai/zen/go/v1/",
+    // 2026-12-01：Go 统一入口 /inference/go/，Gemini 路径不带会话头会返回 MissingSessionID。
+    "https://opencode.ai/inference/go/google/v1beta",
+    "https://opencode.ai/inference/go",
+  ])(
     "matches OpenCode Go host and path boundaries: %s",
     (baseURL) => {
       expect(isOpenCodeGoBaseUrl(baseURL)).toBe(true);
@@ -53,6 +59,9 @@ describe("isOpenCodeGoBaseUrl", () => {
     "https://opencode.ai/zen/v1",
     "https://opencode.ai/zen/go/v2",
     "https://opencode.ai.example/zen/go/v1",
+    // Zen 的 /inference/<provider>/ 不是 Go，不能因为前缀相似误发。
+    "https://opencode.ai/inference/google/v1beta",
+    "https://opencode.ai/inference/gopher/v1",
     "not a url",
     undefined,
   ])("rejects unrelated OpenCode endpoints: %s", (baseURL) => {
@@ -655,4 +664,140 @@ describe("x-zcode-session-features attribution header", () => {
       expect(withoutFeatures.headers).not.toHaveProperty(SESSION_FEATURES_HEADER);
     },
   );
+});
+
+describe("MMSP session_id 只给对话自身的步进", () => {
+  const optionBuilders = [createGenerateTextOptions, createStreamTextOptions] as const;
+  type OptionBuilder = (typeof optionBuilders)[number];
+  const sessionId = "sess_5b0d1f36-3c3a-4d8e-9f21-7a6c2e9d1b04";
+
+  function mmspOptions(
+    createOptions: OptionBuilder,
+    statusContext: Record<string, unknown>,
+    providerOptions?: Record<string, unknown>,
+  ) {
+    return createOptions({
+      includeModelIO: false,
+      request: { messages: [{ role: "user", content: "hi" }] },
+      resolved: resolved({
+        ...(providerOptions ? { providerOptions } : {}),
+        model: {} as ResolvedAiSdkModel["model"],
+        providerId: "mmsp-test",
+        modelId: "model-a",
+        providerKind: "mmsp",
+        baseURL: "https://gateway.example.test/v1",
+      }),
+      statusContext: {
+        model: { providerId: "mmsp-test", modelId: "model-a" },
+        modelRequestSessionType: "main",
+        providerKind: "mmsp",
+        requestId: "req_mmsp",
+        sessionId,
+        traceId: "trace_mmsp",
+        ...statusContext,
+      } as never,
+    });
+  }
+
+  it.each(optionBuilders)("agent step 带所在对话的 id：%s", (createOptions) => {
+    for (const [actorKind, sessionType] of [
+      ["main", "main"],
+      ["subagent", "subagent"],
+      ["workflow_child", "other"],
+    ] as const) {
+      const options = mmspOptions(createOptions, {
+        modelRequestSessionType: sessionType,
+        modelCall: { operation: "agent_step", actorKind, logicalCallId: "logical_step" },
+      });
+      expect(options.providerOptions?.mmsp).toMatchObject({ sessionId });
+    }
+  });
+
+  it.each(optionBuilders)("子代理用自己的会话 id，不沿用父会话：%s", (createOptions) => {
+    const childSessionId = "sess_subagent_explore_9d0c7b52-0f3e-4b61-8a25-2c7f4e1d9a36";
+    const options = mmspOptions(createOptions, {
+      modelRequestSessionType: "subagent",
+      sessionId: childSessionId,
+      modelCall: {
+        operation: "agent_step",
+        actorKind: "subagent",
+        logicalCallId: "logical_child",
+      },
+    });
+    expect(options.providerOptions?.mmsp).toMatchObject({ sessionId: childSessionId });
+  });
+
+  it.each(optionBuilders)("旁路请求不带会话 id：%s", (createOptions) => {
+    // 标题生成与主消息共享句柄，会话类型仍是 main；连通性探测借用某个会话的 runtime。
+    for (const operation of [
+      "session_title_generation",
+      "goal_title_generation",
+      "context_compaction",
+      "workspace_git_commit_message",
+      "workspace_generate_text",
+      "web_search",
+      "web_fetch_processing",
+    ]) {
+      const options = mmspOptions(createOptions, {
+        modelCall: { operation, actorKind: "system", logicalCallId: "logical_sidecar" },
+      });
+      expect(options.providerOptions).toBeUndefined();
+    }
+  });
+
+  it.each(optionBuilders)("用途不明时不带会话 id：%s", (createOptions) => {
+    const options = mmspOptions(createOptions, { modelCall: undefined });
+    expect(options.providerOptions).toBeUndefined();
+  });
+
+  it.each(optionBuilders)("保留已有的 mmsp 选项：%s", (createOptions) => {
+    const providerOptions = { mmsp: { thinkingLevel: "low" } };
+    const step = mmspOptions(
+      createOptions,
+      { modelCall: { operation: "agent_step", actorKind: "main", logicalCallId: "l1" } },
+      providerOptions,
+    );
+    expect(step.providerOptions?.mmsp).toEqual({ thinkingLevel: "low", sessionId });
+
+    const sidecar = mmspOptions(
+      createOptions,
+      { modelCall: { operation: "session_title_generation", actorKind: "system", logicalCallId: "l2" } },
+      providerOptions,
+    );
+    expect(sidecar.providerOptions?.mmsp).toEqual({ thinkingLevel: "low" });
+  });
+
+  it.each(optionBuilders)("会话 id 为空串时视为未设置：%s", (createOptions) => {
+    for (const empty of ["", undefined]) {
+      const options = mmspOptions(createOptions, {
+        sessionId: empty,
+        modelCall: { operation: "agent_step", actorKind: "main", logicalCallId: "l3" },
+      });
+      expect(options.providerOptions).toBeUndefined();
+    }
+  });
+
+  it.each(optionBuilders)("其他协议的 agent step 不受影响：%s", (createOptions) => {
+    const options = createOptions({
+      includeModelIO: false,
+      request: { messages: [{ role: "user", content: "hi" }] },
+      resolved: resolved({
+        model: {} as ResolvedAiSdkModel["model"],
+        providerId: "test",
+        modelId: "model-a",
+        providerKind: "openai-compatible",
+        baseURL: "https://api.example.test/v1",
+      }),
+      statusContext: {
+        model: { providerId: "test", modelId: "model-a" },
+        modelRequestSessionType: "main",
+        providerKind: "openai-compatible",
+        requestId: "req_other",
+        sessionId,
+        traceId: "trace_other",
+        modelCall: { operation: "agent_step", actorKind: "main", logicalCallId: "l4" },
+      } as never,
+    });
+    expect(options.providerOptions).toBeUndefined();
+  });
 });

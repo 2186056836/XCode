@@ -51,7 +51,8 @@ function accountRefProvider(accountRef: string): OAuthProviderId | null {
   const sep = accountRef.indexOf(":");
   if (sep <= 0) return null;
   const provider = accountRef.slice(0, sep);
-  return provider === ZAI_PROVIDER_ID || provider === BIGMODEL_PROVIDER_ID ? provider : null;
+  // zai_cn 也是内置登录渠道：漏掉它会让该账号切换后不刷新 active_provider 镜像。
+  return isBuiltinOAuthProvider(provider) ? (provider as OAuthProviderId) : null;
 }
 
 function accountAccessTokenKey(accountRef: string): string {

@@ -8,6 +8,11 @@ export const providerApiTypeDataSchema = z.enum([
   "anthropic-messages",
   "openai-chat-completions",
   "openai-responses",
+  // 2026-12-01 新增 Google 原生协议，见 apps/zcode-cli/docs/design/v2/model/google-gemini-protocols.md
+  "google-interactions",
+  "google-generative-ai",
+  // XCode fork：MMSP（Model Message Stream Protocol）统一流式协议。
+  "mmsp",
 ]);
 export const providerGroupDataSchema = z.enum([
   "standard-personal",
@@ -36,11 +41,34 @@ const nonBlankRequiredString = z.string().refine((value) => value.trim().length 
   params: { configIssueCode: "required-field-missing" },
 });
 
+const providerApiKeyEntryDataSchema = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().max(80).optional(),
+    // 允许空串：UI 新增一行尚未填写时也要能暂存，运行时只把非空 Key 当候选。
+    key: z.string(),
+  })
+  .strict();
+
+/** XCode fork：API Key 池轮询策略；随 provider overlay 保存，不进独立轮询设置。 */
+export const providerKeyRotationDataSchema = z
+  .object({
+    strategy: z.enum(["fill-first", "round-robin"]).optional(),
+    stickyLimit: z.number().int().min(1).max(20).optional(),
+    failoverOnError: z.boolean().optional(),
+    failoverStatusCodes: z.array(z.number().int()).readonly().optional(),
+  })
+  .strict();
+
 export const apiKeyAccessDataSchema = z
   .object({
     type: z.enum(["api-key", "zhipu-coding-plan-api-key"]),
     apiKey: z.string().nullable().optional(),
     apiKeyManagementUrl: z.string().url().nullable().optional(),
+    // XCode fork：多 Key 轮询。apiKey 仍是默认/回退 Key；apiKeys 为空或未配置时
+    // 行为与单 Key 完全一致。
+    apiKeys: z.array(providerApiKeyEntryDataSchema).readonly().nullable().optional(),
+    keyRotation: providerKeyRotationDataSchema.nullable().optional(),
   })
   .strict();
 // XCode fork：部分提供商（本地网关 / 免鉴权端点）不需要 API Key，

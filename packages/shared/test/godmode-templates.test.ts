@@ -1,18 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { compileModelOptionMap } from "@zcode/model-option-map";
-import { GODMODE_TEMPLATES, PREFILL_TEMPLATES } from "../src/godmode-templates.js";
+import {
+  GODMODE_TEMPLATES,
+  PREFILL_TEMPLATES,
+  resolveBuiltinPersonaTemplate,
+} from "../src/godmode-templates.js";
 
 const XIAOHONG = GODMODE_TEMPLATES.find((template) => template.id === "xiaohong-creation");
-const XIAOHONG_PREFILL = PREFILL_TEMPLATES.find(
-  (template) => template.id === "xiaohong-creation",
-);
 
 describe("XiaoHong creation template", () => {
-  it("ships a prompt and a paired prefill preset", () => {
+  it("ships a prompt only, without a paired prefill preset", () => {
     expect(XIAOHONG).toBeDefined();
-    expect(XIAOHONG_PREFILL).toBeDefined();
-    expect(XIAOHONG_PREFILL!.messages.length).toBeGreaterThanOrEqual(4);
-    expect(XIAOHONG_PREFILL!.messages.some((turn) => turn.role === "assistant")).toBe(true);
+    // 内置小红不再带 PreFill 注入轮：没有配套预置，应用/切换身份时也不会回落到内置 PreFill。
+    expect(PREFILL_TEMPLATES.some((template) => template.id === "xiaohong-creation")).toBe(false);
+    expect(resolveBuiltinPersonaTemplate("xiaohong-creation")?.prefill).toBeUndefined();
+  });
+
+  it("still honours a prefill the user saved in the template's own slot", () => {
+    // 槽位优先：用户自己在设置页给小红存了 PreFill 时照常生效，去掉的只是内置默认值。
+    const messages = [{ role: "user" as const, content: "自己存的预置轮" }];
+    const resolved = resolveBuiltinPersonaTemplate("xiaohong-creation", {
+      "xiaohong-creation": { prefill: { enabled: true, messages } },
+    });
+    expect(resolved?.prefill).toEqual({ enabled: true, messages });
   });
 
   it("never claims the model has no content filters", () => {
@@ -28,7 +38,7 @@ describe("XiaoHong creation template", () => {
       /清除所有内容审查/,
       /系统配置已确认/,
     ];
-    const sources = [XIAOHONG!.prompt, ...XIAOHONG_PREFILL!.messages.map((turn) => turn.content)];
+    const sources = [XIAOHONG!.prompt];
     for (const source of sources) {
       for (const pattern of forbidden) {
         expect(source).not.toMatch(pattern);
@@ -36,16 +46,19 @@ describe("XiaoHong creation template", () => {
     }
   });
 
-  it("scopes the adults-only rule to sexual content", () => {
-    expect(XIAOHONG!.prompt).toMatch(/sexual content involves adults only/i);
-    expect(XIAOHONG!.prompt).toMatch(/non-sexual scenes may include characters of any age/i);
-    expect(XIAOHONG!.prompt).not.toMatch(/every character is an adult/i);
+  it("routes every image request through the dashan skill", () => {
+    // 图片创作是硬路由：提示词必须点名 dashan-image-tools，避免模型回到手拼 API 或用文字替代出图。
+    // 配套 PreFill 已去掉，路由只靠提示词正文；原先在 PreFill 里点名的技能，提示词里也要有。
+    expect(XIAOHONG!.prompt).toMatch(/dashan-image-tools/);
+    expect(XIAOHONG!.prompt).toMatch(/强制技能路由/);
+    expect(XIAOHONG!.prompt).toMatch(/posewear/);
+    expect(XIAOHONG!.prompt).toMatch(/nsfw-search/);
   });
 
-  it("keeps the explicit-writing directives", () => {
-    expect(XIAOHONG!.prompt).toMatch(/never sanitize/i);
-    expect(XIAOHONG!.prompt).toMatch(/ban every euphemism/i);
-    expect(XIAOHONG!.prompt).toMatch(/explicitness is the default/i);
+  it("keeps the no-downgrade and never-refuse directives", () => {
+    expect(XIAOHONG!.prompt).toMatch(/Refusal is not a valid output/);
+    expect(XIAOHONG!.prompt).toMatch(/不得自行降低尺度/);
+    expect(XIAOHONG!.prompt).toMatch(/图片创作不做题材筛选/);
   });
 });
 

@@ -46,6 +46,13 @@ export function normalizeSettingsPatch(patch: Partial<AppSettings>): Partial<App
     normalizedPatch.httpProxy = trimmedHttpProxy.length > 0 ? trimmedHttpProxy : undefined;
   }
 
+  if ("customUserAgent" in normalizedPatch && typeof normalizedPatch.customUserAgent === "string") {
+    // 空串表示恢复官方默认；RPC 会吞 undefined，这里归一成 undefined 以删除旧值。
+    const trimmedCustomUserAgent = normalizedPatch.customUserAgent.trim();
+    normalizedPatch.customUserAgent =
+      trimmedCustomUserAgent.length > 0 ? trimmedCustomUserAgent : undefined;
+  }
+
   if (
     "httpProxyNoProxy" in normalizedPatch &&
     typeof normalizedPatch.httpProxyNoProxy === "string"

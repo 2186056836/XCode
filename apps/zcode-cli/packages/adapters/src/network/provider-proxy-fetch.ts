@@ -3,10 +3,8 @@
  *
  * 与 `proxy-fetch.ts`（全局 httpProxy）的关系复刻 9router 的优先级规则
  * （`const envProxyUrl = connectionProxyUrl ? null : envProxy`）：**绑定了池的连接独占出口**。
- * 该连接的请求只可能在「池里的那条代理」与「直连」之间二选一，
- * 绝不会因为池条目失效 / 命中 noProxy 而回落到全局代理。
- * 未绑定池的连接（含该账号当前没有任何绑定）原样交给 options.fetch
- * （= 全局代理链：配了全局代理就走它，没配就直连）。
+ * 启用中的连接绑定只可能走池或显式直连；noProxy 命中和安全建连回退不使用全局代理。
+ * 未绑定或池已停用的连接交给 options.fetch（全局代理链）。
  *
  * 为什么不用 undici 的 ProxyAgent：undici 只支持 http/https CONNECT 隧道，
  * socks5 会直接抛 InvalidArgumentError（undici 6.x：Invalid URL protocol）。本模块复用仓库既有的
@@ -22,8 +20,8 @@
 import http from "node:http";
 import https from "node:https";
 import { ProxyAgent } from "proxy-agent";
+import type { ModelInvocationContext } from "@zcode/contracts";
 import {
-  isProviderProxyBindingConfigured,
   proxyNoProxyMatches,
   resolveProviderProxyRoute,
   type ProviderProxyBinding,
@@ -54,13 +52,8 @@ export interface ProviderProxyFetchOptions {
    */
   caCertFile?: string;
   env?: Record<string, string | undefined>;
-  /**
-   * 本次请求实际命中的池条目回调。
-   *
-   * 供应商级轮询在 fetch 时才挑池，记账层（core）拿不到结果；这里把真实命中的条目
-   * 回传，让「使用详情」显示节点名而不是候选数量。直连/跟随全局时不回调。
-   */
-  onResolvedPool?: (entry: { id: string; name?: string }) => void;
+  /** 最终取得响应的出口；未绑定也必须回报 inherit，避免沿用上次请求的池。 */
+  onResolvedEgress?: ModelInvocationContext["reportResolvedEgress"];
 }
 
 const QODER_IDENTITY_USER_ID_HEADER = "x-qoder-internal-user-id";
@@ -130,17 +123,15 @@ function readJwtSubject(token: string | undefined): string | undefined {
 }
 
 /**
- * 包装 fetch：绑定命中时走池里那条代理，未绑定交给全局链，绑定但条目不可用时硬直连。
- *
- * 每次调用都重新解析（binding 与账号身份都是请求级的），因此改绑定/切账号无需重启。
+ * 包装本次 attempt 的绑定快照：每个物理 fetch 重新选池，宿主更新在下一次 resolveRequest 生效。
  */
 export function createProviderProxyFetch(options: ProviderProxyFetchOptions): ProviderProxyFetch {
-  const binding = options.binding;
-  // 一条绑定都没有：零开销交回全局代理链（未配全局即直连）。
-  if (!isProviderProxyBindingConfigured(binding) || !binding) {
-    return options.fetch;
-  }
-  const inheritFetch = options.fetch;
+  const inheritFetch: ProviderProxyFetch = async (input, init) => {
+    // 未绑定也必须清掉旧出口；失败时没有取得响应，不确认出口。
+    const response = await options.fetch(input, init);
+    options.onResolvedEgress?.({ kind: "inherit" });
+    return response;
+  };
   // 懒加载 CA：只在真的要走代理/直连时才读盘，未配代理的供应商不付这次 IO。
   let caCertificates: Buffer | undefined;
   let caCertificatesLoaded = false;
@@ -154,70 +145,64 @@ export function createProviderProxyFetch(options: ProviderProxyFetchOptions): Pr
     }
     return caCertificates;
   };
-
-  /**
-   * 裸直连：自己的 node http/https + CA，**不经过全局代理链**。
-   * 这是本模块所有「不走池」分支的唯一出口——配置了代理池的供应商在这里断掉与
-   * 全局 httpProxy / ZCODE_HTTP_PROXY 的一切联系。
-   */
-  const directFetch = async (
-    input: Parameters<ProviderProxyFetch>[0],
-    init?: Parameters<ProviderProxyFetch>[1],
-  ): Promise<Response> =>
-    performRequest(await normalizeRequest(input, init), { ca: getCaCertificates() });
+  const directFetch = async (request: NormalizedRequest): Promise<Response> => {
+    const response = await performRequest(request, { ca: getCaCertificates() });
+    options.onResolvedEgress?.({ kind: "direct" });
+    return response;
+  };
 
   return async (input, init) => {
     const requestUrl = readRequestUrl(input);
-    // 解析不出 URL / 非 http(s)：这条路本来就不该被代理，交回上层（全局链同样只是透传）。
     if (!requestUrl || (requestUrl.protocol !== "http:" && requestUrl.protocol !== "https:")) {
       return inheritFetch(input, init);
     }
     const route = resolveProviderProxyRoute({
-      binding,
+      binding: options.binding,
       accountId: options.accountId,
-      // providerId 是供应商级轮询游标的键（无账号免费档走这一层）。
       providerId: options.providerId,
     });
-
     if (route.kind === "inherit") {
-      // 未绑定池：出口跟随全局代理状态（连 noProxy 规则也交给全局链自己判）。
       return inheritFetch(input, init);
     }
-    if (route.kind !== "pool") {
-      // no-proxy：该连接绑定了池但条目不可用（停用 / URL 非法）—— 直连，绝不回落全局代理。
-      return directFetch(input, init);
+    const request = await normalizeRequest(input, init);
+    if (route.kind !== "pool" || proxyNoProxyMatches(requestUrl.href, route.entry.noProxy)) {
+      return directFetch(request);
     }
 
     const { entry } = route;
-    // 条目级 noProxy：命中就直连（同样是裸直连，不回落全局代理）。
-    if (proxyNoProxyMatches(requestUrl.href, entry.noProxy)) {
-      return directFetch(input, init);
-    }
-    // 真正经池出站才回报命中节点：noProxy 直连没有走这个池，记成它会误导排查。
-    options.onResolvedPool?.({ id: entry.id, ...(entry.name ? { name: entry.name } : {}) });
-
-    const request = await normalizeRequest(input, init);
+    let response: Response;
     try {
-      return await performRequest(request, {
+      response = await performRequest(request, {
         ca: getCaCertificates(),
         proxyUrl: entry.proxyUrl,
       });
     } catch (error) {
+      // 取消必须保留原始原因，不得包装成代理错误或触发第二次请求。
+      if (request.signal?.aborted) throw abortReason(request.signal);
       if (entry.strictProxy) {
-        throw new Error(
-          `[ProviderProxy] Proxy required but failed (strictProxy=true): ${describeError(error)}`,
-        );
+        throw new Error("[ProviderProxy] Proxy required but failed (strictProxy=true)", {
+          cause: error,
+        });
       }
-      // 非严格模式：代理建连失败时回退直连（对齐 9router proxyAwareFetch 的非 strict 分支）。
-      // performRequest 只在拿到响应前 reject，且这里复用已归一化的请求（正文不会再被消费一次），
-      // 因此不存在「已发出请求再补发一次」的重复写。
-      return performRequest(request, { ca: getCaCertificates() });
+      // 响应头未到不代表 POST 没发出。仅代理 agent 尚未交出 socket 的建连失败可安全直连；
+      // socket 一旦归属请求，断线可能发生在上游已计费之后，必须交由上层处理。
+      if (!(error instanceof ProxyConnectionError)) throw error;
+      return directFetch(request);
     }
+    options.onResolvedEgress?.({
+      kind: "pool",
+      proxyPoolId: entry.id,
+      ...(entry.name ? { proxyDisplayName: entry.name } : {}),
+    });
+    return response;
   };
 }
 
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+class ProxyConnectionError extends Error {
+  constructor(cause: Error) {
+    super(cause.message, { cause });
+    this.name = "ProxyConnectionError";
+  }
 }
 
 function readRequestUrl(input: Parameters<ProviderProxyFetch>[0]): URL | undefined {
@@ -251,7 +236,13 @@ async function normalizeRequest(
     body: arrayBuffer && arrayBuffer.byteLength > 0 ? Buffer.from(arrayBuffer) : undefined,
     headers: request.headers,
     method,
-    signal: request.signal,
+    // 临时 Request 的从属 signal 可能被 GC；取消绑定调用方持有的原始 signal。
+    signal:
+      init?.signal !== undefined
+        ? init.signal
+        : input instanceof Request
+          ? input.signal
+          : undefined,
     url: new URL(request.url),
   };
 }
@@ -276,12 +267,13 @@ function performRequest(
     }
 
     let settled = false;
+    let socketAssigned = false;
     let responseMessage: http.IncomingMessage | undefined;
     let clientRequest: http.ClientRequest | undefined;
 
     const cleanup = (): void => {
       signal?.removeEventListener("abort", onAbort);
-      clientRequest?.off("error", onRequestError);
+      clientRequest?.off("close", onRequestClose);
       responseMessage?.off("close", cleanup);
       responseMessage?.off("error", onResponseError);
     };
@@ -292,7 +284,10 @@ function performRequest(
       reject(error);
     };
     const onRequestError = (error: Error): void => {
-      rejectOnce(error);
+      rejectOnce(options.proxyUrl && !socketAssigned ? new ProxyConnectionError(error) : error);
+    };
+    const onRequestClose = (): void => {
+      if (!responseMessage) cleanup();
     };
     const onResponseError = (): void => {
       // 正文流错误由 Readable.toWeb 传播给消费方；这里只防止 abort destroy 变成 unhandled。
@@ -304,13 +299,18 @@ function performRequest(
       rejectOnce(error);
     };
 
+    // agent 在交出 socket 之前也可能阻塞于 CONNECT/SOCKS 握手，signal 必须到建连层。
+    const agent = createAgent(request.url, { ...options, signal });
     signal?.addEventListener("abort", onAbort, { once: true });
 
     clientRequest = transport.request(
       {
-        agent: createAgent(request.url, options),
+        agent,
+        // CONNECT/SOCKS 建立后目标 TLS 仍从 request options 读取 CA，不能只传给代理 agent。
+        ca: options.ca,
         headers: headersToOutgoing(request.headers),
-        hostname: request.url.hostname,
+        // WHATWG URL 的 IPv6 hostname 带方括号，node socket hostname 只接受裸地址。
+        hostname: request.url.hostname.replace(/^\[|\]$/g, ""),
         method: request.method,
         path: `${request.url.pathname}${request.url.search}`,
         port: request.url.port || undefined,
@@ -333,7 +333,12 @@ function performRequest(
       },
     );
 
-    clientRequest.once("error", onRequestError);
+    // destroy(error) 的 error 事件晚于 Promise reject；监听必须随 request 回收，不能提前移除。
+    clientRequest.on("error", onRequestError);
+    clientRequest.once("close", onRequestClose);
+    clientRequest.once("socket", () => {
+      socketAssigned = true;
+    });
     clientRequest.end(request.body);
   });
 }
@@ -354,11 +359,12 @@ function abortReason(signal: AbortSignal | undefined): Error {
  */
 function createAgent(
   url: URL,
-  options: { ca?: Buffer; proxyUrl?: string },
+  options: { ca?: Buffer; proxyUrl?: string; signal?: AbortSignal },
 ): http.Agent | https.Agent | ProxyAgent {
   if (options.proxyUrl) {
     return new ProxyAgent({
       ca: options.ca,
+      signal: options.signal,
       getProxyForUrl: () => options.proxyUrl ?? "",
       httpsAgent: options.ca ? new https.Agent({ ca: options.ca }) : undefined,
     }) as unknown as http.Agent;

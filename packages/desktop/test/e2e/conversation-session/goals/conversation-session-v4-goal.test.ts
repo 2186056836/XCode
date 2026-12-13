@@ -1,9 +1,11 @@
+import { openStatusCapsule } from "#e2e/helpers/status-capsule";
+import { waitForControlledReplay } from "#e2e/helpers/controlled-replay";
 // M4 门禁：sendGoalCommand（v4 composer slash `/goal <目标>`）。
 // 证据层 L3：建立 session → composer `/goal E2E_V4_GOAL_OBJECTIVE …` → handleSlashCommand →
 // dispatchCommand("sendGoalCommand") → v4-bridge goalSession(set) → TargetChanged 事件 →
 // reducer 更新 goal 状态 → unified status-panel shell 投影 objective + active。
 // 证明 goal slash 入口 + goal 状态投影 + 摘要 timer/pause/resume UI 全链路。
-import { TID_CHAT_SUMMARY_PANEL, TID_V4_COMPOSER_INPUT } from "@zcode/shared/test-ids";
+import { TID_V4_COMPOSER_INPUT } from "@zcode/shared/test-ids";
 import { clearAppData, setInputValueByTestIdDom } from "#e2e/helpers/desktop-app";
 import { selectUpstreamThoughtLevelValue } from "#e2e/helpers/upstream-provider";
 import {
@@ -17,7 +19,12 @@ import {
   sendV4Prompt,
   waitForV4Pane,
   waitForV4TimelineContaining,
+  waitForLatestV4CommandAck,
+  beginFirstV4UserQueryEdit,
+  getV4PaneSnapshot,
 } from "#e2e/helpers/v4-conversation";
+import { getV4ComposerEditState, waitForV4ComposerEditClosed } from "#e2e/helpers/v4-composer-edit";
+import { waitForToastContaining } from "#e2e/helpers/conversation-session-toast";
 
 describe("v4 M4 门禁：sendGoalCommand（/goal slash）", () => {
   after(async () => {
@@ -63,21 +70,12 @@ describe("v4 M4 门禁：sendGoalCommand（/goal slash）", () => {
     const goalRequest = await waitForUpstreamNetworkRequestStarted("E2E_V4_GOAL_OBJECTIVE");
     assertUpstreamThoughtLevelCapture(goalRequest, "low");
 
-    // Bug 原因：状态面板在窄窗口会自动收成 mini 胶囊，折叠态只提供展开入口，
-    // 不渲染 pause/resume。旧用例直接找 pause，把合法的响应式布局误报成投影失败。
-    await browser.waitUntil(
-      async () =>
-        browser.execute((panelTestId) => {
-          const panel = document.querySelector<HTMLElement>(`[data-testid="${panelTestId}"]`);
-          if (!panel) return false;
-          if (panel.dataset.state === "collapsed") {
-            panel.querySelector<HTMLButtonElement>("button")?.click();
-            return false;
-          }
-          return panel.dataset.state === "expanded";
-        }, TID_CHAT_SUMMARY_PANEL),
-      { timeout: 15000, timeoutMsg: "goal 状态面板没有展开" },
-    );
+    // 首个输出会新增消息行并递增 revision；只等请求开始就点击，会偶发收到
+    // proto.staleRevision。先等真实输出投影，再由关卡保持运行态，不靠固定慢流窗口。
+    await waitForControlledReplay("v4-goal-continuation-slow");
+    await waitForV4TimelineContaining("V4_GOAL_STREAMING", 15000);
+
+    await openStatusCapsule("goal", 15000);
 
     await browser.waitUntil(
       async () =>
@@ -99,6 +97,8 @@ describe("v4 M4 门禁：sendGoalCommand（/goal slash）", () => {
       return true;
     });
     expect(paused).toBe(true);
+    // 点击成功不代表命令已接纳；保留 ACK，区分版本冲突与投影未更新。
+    expect(await waitForLatestV4CommandAck("pauseGoal")).toMatchObject({ status: "accepted" });
     await browser.waitUntil(async () => (await getV4GoalProjection())?.status === "paused", {
       timeout: 15000,
       timeoutMsg: "pauseGoal 后目标没有进入 paused",
@@ -122,6 +122,7 @@ describe("v4 M4 门禁：sendGoalCommand（/goal slash）", () => {
       return true;
     });
     expect(resumed).toBe(true);
+    expect(await waitForLatestV4CommandAck("resumeGoal")).toMatchObject({ status: "accepted" });
     await browser.waitUntil(
       async () => {
         const status = (await getV4GoalProjection())?.status;
@@ -129,5 +130,39 @@ describe("v4 M4 门禁：sendGoalCommand（/goal slash）", () => {
       },
       { timeout: 45000, timeoutMsg: "resumeGoal 后目标没有恢复或完成" },
     );
+  });
+
+  it("编辑普通文本为 Goal，再编辑为普通文本：目标类型和状态随新输入转换", async () => {
+    await prepareV4ConversationE2E();
+    await sendV4Prompt("E2E_V4_GOAL_SEED editable seed");
+    await waitForV4TimelineContaining("V4_GOAL_SEED_OK", 60000);
+    await waitForV4Pane((snapshot) => !snapshot.canStop, "seed must finish", 60000);
+    await beginFirstV4UserQueryEdit("/goal pause");
+    await clickV4Send();
+    await waitForToastContaining([
+      "此处不支持该 Goal 命令",
+      "This Goal command is not supported here",
+    ]);
+    expect((await getV4ComposerEditState())?.state).toBe("editing");
+    expect((await getV4PaneSnapshot()).timelineText).toContain("editable seed");
+    expect(await getV4GoalProjection()).toBeNull();
+    await setInputValueByTestIdDom(
+      TID_V4_COMPOSER_INPUT,
+      "/goal E2E_V4_GOAL_OBJECTIVE editable target",
+    );
+    await clickV4Send();
+    await waitForV4ComposerEditClosed("text-to-goal did not settle", 30000);
+    await browser.waitUntil(
+      async () => (await getV4GoalProjection())?.objective?.includes("editable target") === true,
+      { timeout: 30000, timeoutMsg: "replacement goal not set" },
+    );
+    expect((await getV4PaneSnapshot()).timelineText).not.toContain("editable seed");
+    // Goal is the latest real-user input; changing it to text removes the Goal state.
+    await beginFirstV4UserQueryEdit("E2E_V4_GOAL_REPLACEMENT normal text");
+    await clickV4Send();
+    await waitForV4ComposerEditClosed("goal-to-text did not settle", 30000);
+    await waitForV4TimelineContaining("V4_GOAL_REPLACEMENT_REPLY", 60000);
+    expect(await getV4GoalProjection()).toBeNull();
+    expect((await getV4PaneSnapshot()).timelineText).not.toContain("E2E_V4_GOAL_OBJECTIVE");
   });
 });

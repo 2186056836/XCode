@@ -107,6 +107,17 @@ export class ProjectAccessTokenHttpStatusError extends Error {
   }
 }
 
+export const PROJECT_TOKEN_NETWORK_ERROR_CODE = "project_token_network_error";
+export const PROJECT_TOKEN_TIMEOUT_CODE = "project_token_timeout";
+
+/**
+ * 仅这两个固定码代表“请求没有拿到 HTTP 响应”的临时传输故障，可交给模型重试预算；
+ * 429/5xx 等其他临时故障维持 PAT 签发层的既有规则。见 docs/model-provider-project-access-token.md。
+ */
+export function isProjectTokenTransportFailureCode(code: string): boolean {
+  return code === PROJECT_TOKEN_NETWORK_ERROR_CODE || code === PROJECT_TOKEN_TIMEOUT_CODE;
+}
+
 /**
  * Bug 原因：换证 catch 曾把网络、超时、401/403/5xx 全部压成 project_token_request_failed，
  * 远端反馈（ZCT-2111046389485834240）只能看到同一个码，无法区分代理/断网与鉴权拒绝。
@@ -115,8 +126,8 @@ export class ProjectAccessTokenHttpStatusError extends Error {
 export function projectAccessTokenRequestFailureCode(
   failure: ProjectAccessTokenRequestFailure | undefined,
 ): string {
-  if (failure?.kind === "network") return "project_token_network_error";
-  if (failure?.kind === "timeout") return "project_token_timeout";
+  if (failure?.kind === "network") return PROJECT_TOKEN_NETWORK_ERROR_CODE;
+  if (failure?.kind === "timeout") return PROJECT_TOKEN_TIMEOUT_CODE;
   if (
     failure?.kind === "http" &&
     Number.isInteger(failure.status) &&
@@ -201,10 +212,11 @@ export class ProjectAccessTokenCache {
           return Object.freeze({ enabled: false } as const);
         }
         // expiresIn 从发出签发请求时保守起算，不能把网络耗时变成额外有效期。
-        const expiresAt = Math.min(
-          data.expiresAt * SECOND_MS,
-          startedAt + data.expiresIn * SECOND_MS,
-        );
+        // Bug 原因（ZCT-2124785841883095040）：这里曾取 min(服务端 expiresAt, 本地相对到期)，
+        // expiresAt 属于服务端时钟，本机偏快超过 expiresIn 时新签发的 PAT 一律被判过期，
+        // 每次签发都报 invalid_response。本地到期只用相对寿命；expiresAt 仅由 schema 做格式校验，
+        // PAT 真正过期由服务端 401 + 拒绝指纹重签兜住。
+        const expiresAt = startedAt + data.expiresIn * SECOND_MS;
         if (!Number.isFinite(expiresAt) || expiresAt <= this.#now()) {
           throw new ProjectAccessTokenError("project_token_invalid_response");
         }

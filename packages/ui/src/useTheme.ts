@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useSyncExternalStore } from "react";
 import {
   DEFAULT_SKIN_IMAGE,
   DEFAULT_SKIN_SURFACE,
@@ -16,10 +16,53 @@ export type Theme = "light" | "dark" | "zai-light" | "zai-dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
 const STORAGE_KEY = "zcode-theme";
+const SYSTEM_DARK_MEDIA_QUERY = "(prefers-color-scheme: dark)";
 const BROWSER_THEME_SURFACE_ATTRIBUTE = "data-zcode-browser-theme-surface";
 
 function getSystemTheme(): ResolvedTheme {
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return window.matchMedia(SYSTEM_DARK_MEDIA_QUERY).matches ? "dark" : "light";
+}
+
+function noopUnsubscribe() {}
+
+function readAppliedTheme(): ResolvedTheme {
+  return document.documentElement.classList.contains("dark") ? "dark" : "light";
+}
+
+/**
+ * 把主题偏好解析成当前生效的明暗，并在 system 下跟随系统外观变化。
+ * 数据源取根节点已应用的 dark class（applyTheme 是唯一写入方），避免 matchMedia 与
+ * store 两侧回调先后不定导致组件读到未切换的 CSS 变量。
+ */
+export function useResolvedTheme(theme: Theme): ResolvedTheme {
+  const followsSystem = theme === "system";
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      if (
+        !followsSystem ||
+        typeof document === "undefined" ||
+        typeof MutationObserver === "undefined"
+      ) {
+        return noopUnsubscribe;
+      }
+      const observer = new MutationObserver(onChange);
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+      return () => observer.disconnect();
+    },
+    [followsSystem],
+  );
+  const getSnapshot = useCallback(
+    (): ResolvedTheme => (followsSystem ? readAppliedTheme() : resolveTheme(theme)),
+    [followsSystem, theme],
+  );
+  const getServerSnapshot = useCallback(
+    (): ResolvedTheme => (followsSystem ? "light" : resolveTheme(theme)),
+    [followsSystem, theme],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
 
 export function resolveTheme(theme: Theme): ResolvedTheme {
@@ -509,7 +552,7 @@ export function useTheme() {
 
     if (theme !== "system") return;
 
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const mq = window.matchMedia(SYSTEM_DARK_MEDIA_QUERY);
     const handler = () => applyTheme("system");
     mq.addEventListener("change", handler);
     return () => mq.removeEventListener("change", handler);

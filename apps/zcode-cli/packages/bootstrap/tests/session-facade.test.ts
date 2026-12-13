@@ -6,9 +6,8 @@ import {
   type ModelSelection,
 } from "@zcode/contracts";
 import type { AgentRuntime } from "@zcode/core";
-import { createSessionFacade } from "../src/app/session-facade.js";
 
-import { deferred } from "./session-facade-fixture.js";
+import { createSessionFacade } from "../src/app/session-facade.js";
 
 describe("session facade shutdown", () => {
   it("keeps group mode changes in the session rather than the project", async () => {
@@ -59,7 +58,7 @@ describe("session facade shutdown", () => {
         configPort: {} as never,
         sources: {} as never,
       },
-      configuredMcpServers: {},
+      getConfiguredMcpServers: () => ({}),
       executionPort: {
         async close() {
           calls.push("execution");
@@ -139,7 +138,7 @@ describe("session facade shutdown", () => {
         configPort: {} as never,
         sources: {} as never,
       },
-      configuredMcpServers: {},
+      getConfiguredMcpServers: () => ({}),
       executionPort: {
         async close() {
           calls.push("execution");
@@ -239,7 +238,7 @@ describe("session facade model selection", () => {
         configPort: {} as never,
         sources: {} as never,
       },
-      configuredMcpServers: {},
+      getConfiguredMcpServers: () => ({}),
       executionPort: {} as never,
       logger: { info: vi.fn(), warn: vi.fn() } as never,
       loggerFactory: {} as never,
@@ -400,6 +399,71 @@ describe("session facade model selection", () => {
   });
 });
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 async function nextTask(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
+
+it("timeout reports failure but retains store until the actual owner drain completes", async () => {
+  vi.useFakeTimers();
+  const drain = deferred<void>();
+  const closeStore = vi.fn();
+  const closeExecution = vi.fn(async () => {});
+  const facade = createSessionFacade({
+    configResult: { config: DefaultRuntimeConfig },
+    runtime: {
+      beginShutdown() {},
+      closeOwnedWork: () => drain.promise,
+      closeBrowserSession: async () => {},
+    },
+    logger: { warn: vi.fn() },
+    ownsSessionStore: true,
+    sessionStore: { close: closeStore },
+    ownsExecutionPort: true,
+    executionPort: { close: closeExecution },
+  } as never);
+  try {
+    const closing = facade.close!();
+    const failed = expect(closing).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(6001);
+    await failed;
+    expect(closeStore).not.toHaveBeenCalled();
+    expect(closeExecution).not.toHaveBeenCalled();
+    drain.resolve();
+    await vi.runAllTimersAsync();
+    expect(closeStore).toHaveBeenCalledOnce();
+    expect(closeExecution).toHaveBeenCalledOnce();
+    await expect(facade.close!()).rejects.toThrow();
+  } finally {
+    drain.resolve();
+    vi.useRealTimers();
+  }
+});
+
+it("lists and connects the current MCP configuration instead of the initial map", async () => {
+  let configured: Record<string, { type: string; command: string }> = {
+    old: { type: "stdio", command: "old" },
+  };
+  const connectServer = vi.fn(async () => ({ status: "connected" }));
+  const facade = createSessionFacade({
+    configResult: { config: DefaultRuntimeConfig },
+    runtime: {},
+    getConfiguredMcpServers: () => configured,
+    mcpPort: { status: async () => ({}), connectServer },
+    traceContext: { traceId: "mcp-config" },
+    workingDirectory: "/workspace",
+  } as never);
+  expect(Object.keys(await facade.listMcpServers())).toEqual(["old"]);
+  configured = { next: { type: "stdio", command: "next" } };
+  expect(Object.keys(await facade.listMcpServers())).toEqual(["next"]);
+  await expect(facade.connectMcpServer("old")).rejects.toThrow("not configured");
+  await facade.connectMcpServer("next");
+  expect(connectServer).toHaveBeenCalledWith("next", configured.next, expect.anything());
+});

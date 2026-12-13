@@ -281,12 +281,6 @@ export function PetsSettingsSection({
 
   return (
     <div className="min-w-0 space-y-6">
-      <div>
-        <h3 className="text-ui-lg font-semibold text-foreground">
-          {intl.formatMessage({ id: "settings.pets.pageTitle" })}
-        </h3>
-      </div>
-
       <Tabs defaultValue="codex" className="gap-6">
         <TabsList variant="line" className="self-start">
           <TabsTrigger value="codex">

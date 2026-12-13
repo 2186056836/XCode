@@ -127,6 +127,11 @@ const remoteBundledSkillPack = {
     "skills/dynamic-workflows/patterns.md",
     "skills/dynamic-workflows/examples.md",
     "skills/xcode-proxy-pool/SKILL.md",
+    // MMSP Agent Skills（Apache-2.0）：远端 agent 也要能拿到入口，参考文件随整目录 stage。
+    "skills/mmsp-python/SKILL.md",
+    "skills/mmsp-typescript/SKILL.md",
+    // 凭据解密技能：远端 agent 也要能拿到入口（单文件自包含）。
+    "skills/xcode-credential-decrypt/SKILL.md",
   ],
   stagedPath: "packages/bundled-skills",
   topLevelPaths: ["skills"],

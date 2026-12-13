@@ -25,7 +25,7 @@ import {
 // PLM-EXT-STORE（docs/plugins/plugin-publishing.md §4.3–4.4）：商店按插件 API 版本挡住不兼容的扩展插件，
 // 安装前在详情页显示「含常驻代码」与申请的权限。本地市场四个插件：
 // - ok：engines ^1.4.0（App 的 EXTENSION_API_VERSION 是 1.4.0），申请完全访问与系统通知，可以装；
-// - future：engines ^99.0.0，商店显示「需要更新 XCode」，不能装；
+// - future：engines ^99.0.0，商店显示「需要更新 ZCode」，不能装；
 // - installed：先装兼容的 1.0.0，目录再升到不兼容的 2.0.0：不显示更新，「全部更新」跳过它；
 // - plain：不带扩展，安装与更新行为不变。
 const CASE_ID = "PLM-EXT-STORE";
@@ -85,6 +85,30 @@ async function readExtensionNotice(pluginId: string) {
       noGrants: Boolean(section.querySelector('[data-testid="plugin-store-extension-no-grants"]')),
     };
   }, pluginId);
+}
+
+/**
+ * 等顶栏刷新真正结束。刷新 = updateMarketplace(null)，按顺序重拉全部市场，商店只在整个操作结束后才重载列表；
+ * 测试机外网很慢时，默认的公网插件市场要等满 30 秒才中止（adapters/plugins/marketplace.ts 的
+ * CLAUDE_MARKETPLACE_REFRESH_TIMEOUT_MS）。CLI 概览在本地市场更新后就已变化，
+ * 若直接用 30 秒等角标，等待窗口会与这 30 秒几乎重合（运行时日志：刷新返回晚于等待超时约 100ms）。
+ * 刷新中按钮是 disabled 的，以它作为可观察的结束信号，再等角标渲染。
+ */
+async function waitForStoreRefreshSettled(): Promise<void> {
+  await browser.waitUntil(
+    async () =>
+      browser.execute(() => {
+        const button = document.querySelector<HTMLButtonElement>(
+          '[data-testid="plugin-store-refresh"]',
+        );
+        return button !== null && !button.disabled;
+      }),
+    {
+      timeout: 120000,
+      interval: 200,
+      timeoutMsg: "the store refresh button should be enabled again after the refresh finishes",
+    },
+  );
 }
 
 async function backToStoreList(): Promise<void> {
@@ -184,7 +208,7 @@ describe("PLM-EXT-STORE 商店按插件 API 版本挡住不兼容的扩展插件
     expect(findAvailable(initial, PLAIN)?.listing?.extensionSummary).toBeUndefined();
     expect(findAvailable(initial, PLAIN)?.componentTypes ?? []).not.toContain("extension");
 
-    // (a) 列表：不兼容的插件按钮是不能点的「需要更新 XCode」；兼容的与普通的照常「安装」。
+    // (a) 列表：不兼容的插件按钮是不能点的「需要更新 ZCode」；兼容的与普通的照常「安装」。
     await setPluginPresentation({ locale: "zh-CN", theme: "zai-light", width: 1400, height: 900 });
     await openPluginSettings();
     await clickPluginControl("plugin-store-segment-personal");
@@ -192,7 +216,7 @@ describe("PLM-EXT-STORE 商店按插件 API 版本挡住不兼容的扩展插件
     expect(await readInstallButton(FUTURE)).toEqual({
       disabled: true,
       blocked: "requires-update",
-      text: "需要更新 XCode",
+      text: "需要更新 ZCode",
     });
     expect(await readInstallButton(OK)).toEqual({ disabled: false, blocked: null, text: "安装" });
     expect(await readInstallButton(PLAIN)).toEqual({
@@ -209,7 +233,7 @@ describe("PLM-EXT-STORE 商店按插件 API 版本挡住不兼容的扩展插件
     });
     expect(
       await getPluginControlText("plugin-store-extension-incompatible", { pluginId: FUTURE }),
-    ).toContain("更新 XCode");
+    ).toContain("更新 ZCode");
     const futureNotice = await readExtensionNotice(FUTURE);
     expect(futureNotice?.text).toContain("含常驻代码");
     expect(futureNotice?.grants).toEqual([{ grant: "sessions.read", text: "读取会话" }]);
@@ -242,7 +266,7 @@ describe("PLM-EXT-STORE 商店按插件 API 版本挡住不兼容的扩展插件
     await openPluginCard(FUTURE);
     expect(await readInstallButton(FUTURE)).toMatchObject({
       disabled: true,
-      text: "Requires newer XCode",
+      text: "Requires newer ZCode",
     });
     expect((await readExtensionNotice(FUTURE))?.text).toContain("Includes resident code");
     await backToStoreList();
@@ -282,6 +306,7 @@ describe("PLM-EXT-STORE 商店按插件 API 版本挡住不兼容的扩展插件
       "both installed plugins should report a newer catalog version",
       60000,
     );
+    await waitForStoreRefreshSettled();
     // App 显示前按兼容过滤：plain 有「可更新」，installed 没有角标、没有更新按钮。
     await waitForPluginControl("plugin-store-update-badge", { pluginId: PLAIN }, 30000);
     expect(await hasPluginControl("plugin-store-card-update", { pluginId: PLAIN })).toBe(true);

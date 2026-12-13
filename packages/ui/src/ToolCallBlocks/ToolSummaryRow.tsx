@@ -280,15 +280,24 @@ export function ConsecutiveSummaryGroup({
   hasActiveItem: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  // 运行中的轮次默认展开：过程区若在「单项直出」和「多项折叠」之间来回切换，live tail
+  // 高度会随工具条数反复跳。用户手动点过之后由用户状态接管；轮次结束后未手动调整的组回到折叠。
+  const [manuallyToggled, setManuallyToggled] = useState(false);
   const contentId = useId();
-  const scroll = useBottomFollowingScroll(open, children);
   const boundary = useContext(SummaryGroupBoundaryContext);
   // 工具暂时全部结束不代表结构闭合；只有整轮尾组可继续翻滚，后续边界立即封闭前组。
   const groupRunning = boundary.taskRunning && boundary.tailRowId === lastRowId;
+  const autoExpandRunning = boundary.autoExpandRunning === true && boundary.taskRunning;
+  const effectiveOpen = manuallyToggled ? open : autoExpandRunning;
+  const scroll = useBottomFollowingScroll(effectiveOpen, children);
+  const handleOpenChange = (next: boolean) => {
+    setManuallyToggled(true);
+    setOpen(next);
+  };
   return (
     <Collapsible
-      open={open}
-      onOpenChange={setOpen}
+      open={effectiveOpen}
+      onOpenChange={handleOpenChange}
       className="min-w-0"
       data-consecutive-summary-group
       data-group-running={groupRunning}
@@ -298,17 +307,17 @@ export function ConsecutiveSummaryGroup({
         <div
           role="button"
           tabIndex={0}
-          aria-expanded={open}
+          aria-expanded={effectiveOpen}
           aria-controls={contentId}
           data-summary-group-trigger
           aria-label={statistics}
           onKeyDown={(event) =>
-            handleToolSummaryActionKeyDown(event, () => setOpen((value) => !value))
+            handleToolSummaryActionKeyDown(event, () => handleOpenChange(!effectiveOpen))
           }
           className="summary-hover-text group/tool-summary flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-2 text-ui-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
         >
           {/* 无活动项只是工具间隙；收起时保留末尾摘要，结构闭合后才切换统计。 */}
-          {open || !groupRunning ? (
+          {effectiveOpen || !groupRunning ? (
             <>
               <span
                 data-summary-group-icon
@@ -331,7 +340,7 @@ export function ConsecutiveSummaryGroup({
                 data-summary-group-statistics
                 title={statistics}
               >
-                {open ? statistics : (collapsedStatistics ?? statistics)}
+                {effectiveOpen ? statistics : (collapsedStatistics ?? statistics)}
               </span>
             </>
           ) : (
@@ -355,7 +364,7 @@ export function ConsecutiveSummaryGroup({
             aria-hidden
             className={cn(
               "size-4 shrink-0 text-foreground-subtlest opacity-0 transition-transform transition-opacity group-hover/tool-summary:opacity-100 group-focus-visible/tool-summary:opacity-100",
-              open && "rotate-90",
+              effectiveOpen && "rotate-90",
             )}
           />
         </div>
@@ -375,7 +384,7 @@ export function ConsecutiveSummaryGroup({
             ref={scroll.contentRef}
             // 实体边框加 14px 内边距只有 23px，子文字会偏左；导线不占布局，8px + 16px 与组头文字严格对齐。
             // 组内思考原有导线与缩进会叠出第二层边界；由分组统一提供导线，正文与标题对齐，并收紧标题到正文的留白。
-            className="relative ml-2 flex flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-border [&_[data-summary-leading-icon]]:hidden [&_[data-reasoning-content]>div>div]:pt-1 [&_[data-reasoning-scroll-mask]]:ml-0 [&_[data-reasoning-scroll-mask]]:border-l-0 [&_[data-reasoning-scroll-mask]]:pl-0"
+            className="relative ml-2 flex flex-col gap-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-border [&_svg[data-summary-leading-icon]]:hidden [&_[data-reasoning-content]>div>div]:pt-1 [&_[data-reasoning-scroll-mask]]:ml-0 [&_[data-reasoning-scroll-mask]]:border-l-0 [&_[data-reasoning-scroll-mask]]:pl-0"
             data-conversation-work-items="group"
           >
             {children}

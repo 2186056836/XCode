@@ -1,15 +1,35 @@
-import { isApiKeyAccess, type ProviderApiType } from "@zcode/provider";
+import {
+  isApiKeyAccess,
+  type ProviderApiKeyEntry,
+  type ProviderApiType,
+  type ProviderKeyRotation,
+} from "@zcode/provider";
 import {
   getProviderFormLabel,
   type ProviderSettingsFormProvider,
 } from "@/lib/providerSettingsFormTypes.js";
 import { DEFAULT_PERSONAL_PROVIDER_API_FORMAT } from "./constants.js";
 
+/**
+ * 通用 API Key 池的 UI 默认策略（与 services 的 DEFAULT_API_KEY_ROTATION_SETTINGS 同值；
+ * 渲染进程不能 import services 运行时，故在此保留一份）。
+ */
+export const DEFAULT_PROVIDER_KEY_ROTATION: ProviderKeyRotation = {
+  strategy: "round-robin",
+  stickyLimit: 1,
+  failoverOnError: true,
+  failoverStatusCodes: [429, 401, 402, 403],
+};
+
 export interface ProviderDraftValues {
   nameValue: string;
   apiFormat: ProviderApiType;
   baseUrlValue: string;
   apiKeyValue: string;
+  /** XCode fork：多 Key 池；空数组表示未启用（行为与单 Key 一致）。 */
+  apiKeysValue: ProviderApiKeyEntry[];
+  /** XCode fork：Key 池轮询策略；null 表示沿用默认。 */
+  keyRotationValue: ProviderKeyRotation | null;
 }
 
 function normalizeConfiguredBaseUrl(value: string): string {
@@ -54,7 +74,13 @@ export function resolvePendingProviderDraftSave({
   const keyChanged =
     isApiKeyAccess(provider.config.access) &&
     draft.apiKeyValue !== (provider.config.access.apiKey ?? "");
-  if (!labelChanged && !typeChanged && !urlChanged && !keyChanged) return null;
+  const apiKeyAccess = isApiKeyAccess(provider.config.access) ? provider.config.access : undefined;
+  const poolChanged =
+    apiKeyAccess !== undefined &&
+    (JSON.stringify(draft.apiKeysValue) !== JSON.stringify(apiKeyAccess.apiKeys ?? []) ||
+      JSON.stringify(draft.keyRotationValue) !==
+        JSON.stringify(apiKeyAccess.keyRotation ?? null));
+  if (!labelChanged && !typeChanged && !urlChanged && !keyChanged && !poolChanged) return null;
 
   // 表单只拥有名称、连接类型、地址和 Key；重建整个 api 会删除隐藏 headers，
   // 保存 Effective 对象又会把继承字段物化。分别在各自基线上只应用修改过的叶子。
@@ -64,9 +90,15 @@ export function resolvePendingProviderDraftSave({
   };
   const api =
     typeChanged || urlChanged ? { ...provider.config.api, ...apiChanges } : provider.config.api;
+  const accessChanges = {
+    ...(keyChanged ? { apiKey: draft.apiKeyValue } : {}),
+    ...(poolChanged
+      ? { apiKeys: draft.apiKeysValue, keyRotation: draft.keyRotationValue }
+      : {}),
+  };
   const access =
-    keyChanged && isApiKeyAccess(provider.config.access)
-      ? { ...provider.config.access, apiKey: draft.apiKeyValue }
+    apiKeyAccess && (keyChanged || poolChanged)
+      ? { ...apiKeyAccess, ...accessChanges }
       : provider.config.access;
   const config = {
     ...provider.config,
@@ -76,12 +108,12 @@ export function resolvePendingProviderDraftSave({
 
   const personalConfig = {
     ...provider.personalConfig,
-    ...(keyChanged && isApiKeyAccess(provider.config.access)
+    ...((keyChanged || poolChanged) && apiKeyAccess
       ? {
           access: {
             ...provider.personalConfig.access,
-            type: provider.config.access.type,
-            apiKey: draft.apiKeyValue,
+            type: apiKeyAccess.type,
+            ...accessChanges,
           },
         }
       : {}),

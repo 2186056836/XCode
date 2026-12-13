@@ -57,4 +57,12 @@ describe("协议无关的会话执行材料与收尾租约", () => {
     expect(Object.isFrozen(auth.headers)).toBe(true);
     expect(context.selectionScope).toBe("execution");
   });
+  it("执行材料冻结时保留 Host 下发的官方 UA（加速 / 闲时属于官方网关）", async () => {
+    const context = createModelExecutionContext({
+      requestAuth: { apiKey: "jwt", sourceUserAgent: "ZCode/9.9.9" },
+    });
+    const auth = await context.requestDependencies!.requestAuth!.source.resolve({} as never);
+    expect(auth.sourceUserAgent).toBe("ZCode/9.9.9");
+    expect(Object.isFrozen(auth)).toBe(true);
+  });
 });

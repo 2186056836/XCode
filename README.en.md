@@ -24,7 +24,8 @@ This repository is an enhanced fork of ZCode. Building on the upstream multi-pla
 
 ## Updates
 
-- **2026-11-12**: Updated to XCode v3.18.2.
+- **2026-11-23**: Updated to XCode v4.0.0.
+- 2026-11-12: Updated to XCode v3.18.2.
 - 2026-11-12: Updated to XCode v3.18.1.
 - 2026-11-11: Updated to XCode v3.18.0.
 - 2026-11-03: Updated to XCode v3.17.2.

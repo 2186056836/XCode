@@ -1,4 +1,5 @@
 import { localTtftFactsSchema } from "../local-ttft/contract.js";
+import { isOfficeMimeType, isTextLikeMimeType } from "../media-preview.js";
 /* eslint-disable max-lines -- 三个 topic 的 logical/physical/candidate schema 必须共享同一通用传输声明，避免跨文件分叉。 */
 // 传输外壳：连接握手 / 订阅 / 帧信封。
 // 阶段为类型占位（后半接通道层时启用），数据形状已按规范定稿。
@@ -399,6 +400,9 @@ export const V4_METHODS = {
   sessionDataMeasure: "v4/storage/sessionData/measure",
   sessionDataPurge: "v4/storage/sessionData/purge",
   sessionDeletionPreview: "v4/storage/sessionData/deletionPreview",
+  // 归档永久删除批量预检：整批共用一次引用扫描，结果按顺序逐项返回。旧 CLI 返回 method-not-found，
+  // Host 据此回退逐项调用 deletionPreview。
+  sessionDeletionPreviewBatch: "v4/storage/sessionData/deletionPreviewBatch",
   sessionDeletionExecute: "v4/storage/sessionData/deletionExecute",
   // 附件事务：禁止 full-data RPC。每个 chunk 的 decoded bytes <=512KiB，
   // renderer->host Channel 与 host->CLI NDJSON 都必须逐 request 证明 <=1MiB。
@@ -453,6 +457,9 @@ export const V4_NOTIFICATIONS = {
   conversationContextCompositionChanged: "v4/conversation/contextCompositionChanged",
   // 模型请求指标（telemetry.ts 的 modelRequestMetricsFactSchema）：live-only，旧 App 不认识即忽略。
   modelRequestMetrics: "v4/telemetry/model-request-metrics",
+  turnAdmissionTelemetry: "v4/telemetry/turn-admission",
+  // 失败轮的归因（telemetry.ts 的 turnFailureTelemetrySchema）：live-only，在 turn.terminal 之前发送。
+  turnFailureTelemetry: "v4/telemetry/turn-failure",
 } as const;
 
 /** 3.3.6 SSH 历史任务归属证明与 sessions-index 冷种子共享同一有界窗口。 */
@@ -640,6 +647,7 @@ export const v4ConversationFileChangesResultSchema = z
           path: z.string().min(1),
           additions: z.number().int().nonnegative(),
           deletions: z.number().int().nonnegative(),
+          discontinuous: z.boolean().optional(),
           writeCount: z.number().int().nonnegative(),
           toolNames: z.array(z.string()),
           patches: z.array(readonlyDiffHunkSchema),
@@ -1089,16 +1097,19 @@ export type V4AttachmentPreviewSourceResult = z.infer<typeof v4AttachmentPreview
 export const v4AttachmentReadResultSchema = z
   .object({
     dataBase64: z.string(),
-    mediaType: z
-      .string()
-      .refine(
-        (value) =>
-          value.startsWith("image/") ||
-          value.startsWith("video/") ||
-          value.split(";", 1)[0]?.trim().toLowerCase() === "application/pdf" ||
-          value.split(";", 1)[0]?.trim().toLowerCase() === "text/plain",
-        "attachment preview only supports image/video/pdf/plain text types",
-      ),
+    mediaType: z.string().refine(
+      (value) =>
+        value.startsWith("image/") ||
+        value.startsWith("video/") ||
+        value.split(";", 1)[0]?.trim().toLowerCase() === "application/pdf" ||
+        // 文本类附件预览：md、json 等读回类型不止 text/plain；扩展名识别的源码文件
+        // mime 可能是 octet-stream。可读范围由 Agent 按 row 授权把关，这里只放宽类型集合。
+        isTextLikeMimeType(value) ||
+        // Office/PPTX 附件在右侧文件预览里打开；授权同样由 Agent 按 row 与扩展名把关。
+        isOfficeMimeType(value) ||
+        value.split(";", 1)[0]?.trim().toLowerCase() === "application/octet-stream",
+      "attachment preview only supports image/video/pdf/text/office types",
+    ),
     totalBytes: z.number().int().nonnegative().max(PROTOCOL_V4_LIMITS.attachmentPreviewMaxBytes),
     nextOffset: z.number().int().positive().nullable(),
   })

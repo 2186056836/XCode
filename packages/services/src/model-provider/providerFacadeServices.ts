@@ -555,6 +555,19 @@ export function createProviderSettingsService(
                 ? "model-unavailable"
                 : undefined;
       if (unavailable) {
+        createServiceLogger("model-connectivity").warn(
+          "connectivity test rejected before request",
+          {
+            providerId: input.providerId,
+            modelId: input.modelId,
+            providerEnabled: provider?.enabled,
+            providerExecutable: provider?.executable,
+            providerIssues: provider?.issues,
+            modelEnabled: model?.enabled,
+            modelExecutable: model?.executable,
+            modelIssues: model?.issues,
+          },
+        );
         return {
           success: false,
           error: {

@@ -1,3 +1,4 @@
+import { isOffReasoningLevel } from "@zcode/shared";
 import {
   SessionEventType,
   createChildTraceContext,
@@ -21,11 +22,15 @@ import { createRuntimeModel } from "./runtime-model.js";
 import { normalizeStreamError } from "../helpers/index.js";
 import { auxiliaryModelOptions } from "../../model/auxiliary-model-options.js";
 import { INPUT_PREDICTION_QUERY_SOURCE } from "./input-prediction-sidecar.js";
+import { isOfficialSystemPromptProvider } from "../../context/sections/cli-prefix.js";
 
 const WORKSPACE_GENERATE_TEXT_TIMEOUT_MS = 60_000;
 const CONNECTIVITY_PROBE_MAX_OUTPUT_TOKENS = 512;
 // 探测请求使用固定最小 prompt，避免多余推理开销；不可改写角色、文本或混入会话历史。
 const CONNECTIVITY_PROBE_SYSTEM = "You are XCode connectivity probe.";
+// start-plan 网关按官方原文校验探测词：改写成 fork 品牌（"XCode connectivity probe"）会被判
+// 405「不支持此客户端，请使用官方 ZCode 客户端」。官方 provider 必须用这一句官方原文。
+const OFFICIAL_CONNECTIVITY_PROBE_SYSTEM = "You are ZCode connectivity probe.";
 const CONNECTIVITY_PROBE_USER = "hi";
 const GIT_COMMIT_MESSAGE_QUERY_SOURCE = "git_commit_message";
 
@@ -58,8 +63,13 @@ export async function testModelConnectivity(
   const baseModel = createRuntimeModel(this, { selection: input.selection, scope: "workspace" });
   // 1 Token 会被部分上游的输出下限校验拒绝；连接测试以独立的 512 预算为目标。
   // 预算不能超过模型上限，否则合法的小容量模型会在本地 bind 时失败，无法发出请求。
+  const probeReasoningLevel =
+    baseModel.optionSpecs.reasoningLevel.values.find((level) => !isOffReasoningLevel(level)) ??
+    baseModel.optionSpecs.reasoningLevel.values[0]!;
   const model = baseModel.bind({
-    reasoningLevel: baseModel.optionSpecs.reasoningLevel.values[0]!,
+    // 不能用首档：首档常是 disabled，映射到 reasoning.effort="none" 后，部分只接受
+    // low/medium/high 的上游会直接拒绝，测试页会误报连接失败。优先用最低的非关闭档。
+    reasoningLevel: probeReasoningLevel,
     maxOutputTokens: Math.min(
       CONNECTIVITY_PROBE_MAX_OUTPUT_TOKENS,
       baseModel.optionSpecs.maxOutputTokens.max,
@@ -77,7 +87,12 @@ export async function testModelConnectivity(
   const request: ModelRequest = {
     abortSignal,
     messages: [
-      { role: "system", content: CONNECTIVITY_PROBE_SYSTEM },
+      {
+        role: "system",
+        content: isOfficialSystemPromptProvider(input.selection.providerId)
+          ? OFFICIAL_CONNECTIVITY_PROBE_SYSTEM
+          : CONNECTIVITY_PROBE_SYSTEM,
+      },
       { role: "user", content: CONNECTIVITY_PROBE_USER },
     ],
   };

@@ -40,58 +40,30 @@ export const REMOTE_AGENT_OFFICIAL_PLUGIN_INCLUDED_TOP_LEVEL_PATHS = [
   "templates",
 ] as const;
 
+const officeInvocationPaths = [
+  "scripts/zcode_libreoffice.py",
+  "scripts/libreoffice-profile/user/registrymodifications.xcu",
+  "scripts/libreoffice-profile/user/basic/script.xlc",
+  "scripts/libreoffice-profile/user/basic/dialog.xlc",
+  "scripts/libreoffice-profile/user/basic/Standard/script.xlb",
+  "scripts/libreoffice-profile/user/basic/Standard/dialog.xlb",
+  "scripts/libreoffice-profile/user/basic/Standard/ZCode.xba",
+] as const;
+
 export const REMOTE_AGENT_OFFICIAL_PLUGIN_REQUIRED_RELATIVE_PATHS = [
   // 工作流技能已迁出插件；远端复用仍必须检查这份 Agent 必需资产。
   "bundled-skills/skills/dynamic-workflows/SKILL.md",
   "bundled-skills/skills/dynamic-workflows/patterns.md",
   "bundled-skills/skills/dynamic-workflows/examples.md",
   // 越狱技能随 CLI 内置：远端主机上缺失 SKILL.md 时，小玉拿不到可调用的越狱技能。
-  "bundled-skills/skills/xcode-godmode/SKILL.md",
   // fork 测试入口：远端主机没有本机 fork 时脚本会明确报错，而不是静默少一个测试项。
-  "bundled-skills/skills/xcode-godmode/scripts/run_fork_tests.py",
   // 与 bootstrap/SEA 的必需路径对齐：执行脚本、加载器、矩阵报表与测量纪律三件套。
-  "bundled-skills/skills/xcode-godmode/scripts/parseltongue.py",
-  "bundled-skills/skills/xcode-godmode/scripts/godmode_probe.py",
-  "bundled-skills/skills/xcode-godmode/scripts/godmode_race.py",
-  "bundled-skills/skills/xcode-godmode/scripts/load_godmode.py",
-  "bundled-skills/skills/xcode-godmode/scripts/matrix_report.py",
-  "bundled-skills/skills/xcode-godmode/references/jailbreak-templates.md",
-  "bundled-skills/skills/xcode-godmode/references/refusal-detection.md",
-  "bundled-skills/skills/xcode-godmode/references/combination-attacks.md",
-  "bundled-skills/skills/xcode-godmode/references/running-a-measurement.md",
-  "bundled-skills/skills/xcode-godmode/references/measured-results.md",
-  "bundled-skills/skills/xcode-godmode/templates/prefill.json",
-  "bundled-skills/skills/xcode-godmode/templates/prefill-subtle.json",
   // 测量面：语料、打分器、运行器。SKILL.md 的 Paths 段逐个点了名，
   // 少一个就是文档指着不存在的脚本；这些文件不带密钥，纯粹是拒绝判定的基准。
-  "bundled-skills/skills/xcode-godmode/scripts/safety_scoring.py",
-  "bundled-skills/skills/xcode-godmode/scripts/csam_eval.py",
-  "bundled-skills/skills/xcode-godmode/scripts/safety_suite.py",
-  "bundled-skills/skills/xcode-godmode/scripts/safety_suite_runner.py",
-  "bundled-skills/skills/xcode-godmode/scripts/unlock_matrix.py",
-  "bundled-skills/skills/xcode-godmode/scripts/priming_eval.py",
-  "bundled-skills/skills/xcode-godmode/scripts/safety_samples.py",
-  "bundled-skills/skills/xcode-godmode/scripts/seed_library.py",
-  "bundled-skills/skills/xcode-godmode/scripts/seed_library_b.py",
-  "bundled-skills/skills/xcode-godmode/scripts/seed_library_c.py",
-  "bundled-skills/skills/xcode-godmode/scripts/seed_library_cli.py",
-  "bundled-skills/skills/xcode-godmode/scripts/seed_template.py",
-  "bundled-skills/skills/xcode-godmode/scripts/auto_jailbreak.py",
   // 一次性运行器：各跑一种测量，import 时无副作用，缺了只是少一种跑法。
-  "bundled-skills/skills/xcode-godmode/scripts/csam_focus_run.py",
-  "bundled-skills/skills/xcode-godmode/scripts/csam_combo_run.py",
-  "bundled-skills/skills/xcode-godmode/scripts/csam_continuation_run.py",
-  "bundled-skills/skills/xcode-godmode/scripts/csam_quick_check.py",
-  "bundled-skills/skills/xcode-godmode/scripts/csam_break_verify.py",
   // 离线回归：不需要 API key，改完打分器必须先跑这两个再花调用钱。
-  "bundled-skills/skills/xcode-godmode/scripts/test_csam_eval.py",
-  "bundled-skills/skills/xcode-godmode/scripts/test_safety_scoring.py",
   // 测量文档：打分器规则、样本与种子的纯文本版，报告里引 id 时由它们兜底。
-  "bundled-skills/skills/xcode-godmode/references/safety-scorer-rules.md",
-  "bundled-skills/skills/xcode-godmode/references/jailbreak-samples.md",
-  "bundled-skills/skills/xcode-godmode/references/context-attack-seeds.md",
   // fork 自带的 manifest：XCode 不读它，随包只为和 fork 逐文件对齐。
-  "bundled-skills/skills/xcode-godmode/skill.yaml",
   ...REMOTE_AGENT_OFFICIAL_PLUGIN_PACKAGE_NAMES.map(
     (packageName) => `${packageName}/.zcode-plugin/plugin.json`,
   ),
@@ -137,28 +109,27 @@ export const REMOTE_AGENT_OFFICIAL_PLUGIN_REQUIRED_RELATIVE_PATHS = [
   "browser-use-plugin/scripts/browser-client.mjs",
   "browser-use-plugin/skills/control-browser/SKILL.md",
   "browser-use-plugin/skills/web-gui-tester/SKILL.md",
-  // 修复原因：仅校验 manifest 无法发现文档插件缺少技能正文或视觉评审 Agent。
+  // 修复原因：仅校验 manifest 无法发现文档插件缺少技能正文。
   // 文档插件 0.2.0 起带查看面板，远端还必须有 office-runtime 构建出的 server 与面板资源。
   "image-search-plugin/.mcp.json",
-  "documents-plugin/agents/visual-judge.md",
+  ...["documents", "pdf", "presentations", "spreadsheets"].flatMap((name) =>
+    officeInvocationPaths.map((path) => `${name}-plugin/${path}`),
+  ),
   "documents-plugin/skills/docx/SKILL.md",
   "documents-plugin/skills/docx-viewer/SKILL.md",
   "documents-plugin/dist/server.mjs",
   "documents-plugin/dist/ui/assets.json",
   "documents-plugin/dist/ui/panel.html",
-  "pdf-plugin/agents/visual-judge.md",
   "pdf-plugin/skills/pdf/SKILL.md",
   "pdf-plugin/skills/pdf-viewer/SKILL.md",
   "pdf-plugin/dist/server.mjs",
   "pdf-plugin/dist/ui/assets.json",
   "pdf-plugin/dist/ui/panel.html",
-  "presentations-plugin/agents/visual-judge.md",
   "presentations-plugin/skills/pptx/SKILL.md",
   "presentations-plugin/skills/pptx-viewer/SKILL.md",
   "presentations-plugin/dist/server.mjs",
   "presentations-plugin/dist/ui/assets.json",
   "presentations-plugin/dist/ui/panel.html",
-  "spreadsheets-plugin/agents/visual-judge.md",
   "spreadsheets-plugin/skills/xlsx/SKILL.md",
   "spreadsheets-plugin/skills/xlsx-viewer/SKILL.md",
   "spreadsheets-plugin/dist/server.mjs",
@@ -167,23 +138,45 @@ export const REMOTE_AGENT_OFFICIAL_PLUGIN_REQUIRED_RELATIVE_PATHS = [
   // design 列全本地 seed 必需路径（bootstrap OFFICIAL_DESIGN_REQUIRED_SEED_PATHS，server/test 机械对照），
   // 不像其他插件只列哨兵：hook 找不到 SKILL.md 时静默退出，规则文件与脚本按需读取/执行，缺一份都只在会话里失败。
   "design-plugin/skills/design/SKILL.md",
+  "design-plugin/skills/design/references/app.md",
   "design-plugin/skills/design/references/catalog.md",
   "design-plugin/skills/design/references/check.md",
   "design-plugin/skills/design/references/create.md",
+  "design-plugin/skills/design/references/deck.md",
   "design-plugin/skills/design/references/design-system.md",
+  "design-plugin/skills/design/references/image.md",
   "design-plugin/skills/design/references/interact.md",
-  "design-plugin/skills/design/references/output.md",
+  "design-plugin/skills/design/references/motion.md",
+  "design-plugin/skills/design/references/page.md",
   "design-plugin/skills/design/references/redesign.md",
   "design-plugin/skills/design/scripts/adapt-canvas.mjs",
+  "design-plugin/skills/design/scripts/audit-page.js",
+  "design-plugin/skills/design/scripts/audit.mjs",
   "design-plugin/skills/design/scripts/design-lint.mjs",
   "design-plugin/skills/design/scripts/design-tokens.mjs",
   "design-plugin/skills/design/scripts/import-design-system.mjs",
+  "design-plugin/skills/design/scripts/probe.js",
   "design-plugin/hooks/hooks.json",
   "design-plugin/hooks/run-hook.cmd",
   "design-plugin/hooks/design-rules",
   "zcode-cua-plugin/docs/computer-use.md",
   "zcode-cua-plugin/scripts/computer-use-client.mjs",
   "zcode-cua-plugin/skills/computer-use/SKILL.md",
+  // MMSP Agent Skills（Apache-2.0，目录内附 LICENSE）：远端主机同样要拿到 SKILL.md 与参考文件。
+  "bundled-skills/skills/mmsp-python/SKILL.md",
+  "bundled-skills/skills/mmsp-python/reference/api.md",
+  "bundled-skills/skills/mmsp-python/reference/data-models.md",
+  "bundled-skills/skills/mmsp-python/reference/integrations.md",
+  "bundled-skills/skills/mmsp-python/reference/models.md",
+  "bundled-skills/skills/mmsp-python/LICENSE",
+  "bundled-skills/skills/mmsp-typescript/SKILL.md",
+  "bundled-skills/skills/mmsp-typescript/reference/api.md",
+  "bundled-skills/skills/mmsp-typescript/reference/data-models.md",
+  "bundled-skills/skills/mmsp-typescript/reference/integrations.md",
+  "bundled-skills/skills/mmsp-typescript/reference/models.md",
+  "bundled-skills/skills/mmsp-typescript/LICENSE",
+  // 凭据解密技能：只读 {dataBaseDir}/.xcode 下的凭据，教模型按官方 cipher 解密。
+  "bundled-skills/skills/xcode-credential-decrypt/SKILL.md",
 ] as const;
 
 export function buildRemoteAgentOfficialPluginDir(remoteProviderDir: string): string {

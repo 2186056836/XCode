@@ -304,3 +304,29 @@ export function shouldTriggerLoadOlder(input: {
     input.scrollTop <= (input.triggerPx ?? LOAD_OLDER_TRIGGER_PX)
   );
 }
+
+/** 短视口自愈的“可滚动”判定容差：小于该距离视为仍无滚动条。 */
+export const AUTO_FILL_OLDER_SCROLLABLE_SLACK_PX = 24;
+
+/**
+ * 冷快照只带尾窗时，长 turn 可以把窗口占满到内容不足一屏；没有滚动条就不会产生 scroll
+ * 事件，顶边预取永远不会触发。这个判定只回答“现在是否应该主动补一页历史”：
+ * - 还有更早行、没有在途请求、补页次数未达上限；
+ * - 且滚动容器当前没有可滚动距离（scrollHeight 不超过视口 + 容差）。
+ * 补到出现滚动条即停；上限只防异常数据把整段历史一次拉进 renderer。
+ */
+export function shouldAutoFillOlderContent(input: {
+  canLoadOlder: boolean;
+  loadingOlder: boolean;
+  scrollHeight: number;
+  clientHeight: number;
+  usedPages: number;
+  maxPages: number;
+  slackPx?: number;
+}): boolean {
+  if (!input.canLoadOlder || input.loadingOlder) return false;
+  if (input.usedPages >= input.maxPages) return false;
+  return (
+    input.scrollHeight <= input.clientHeight + (input.slackPx ?? AUTO_FILL_OLDER_SCROLLABLE_SLACK_PX)
+  );
+}

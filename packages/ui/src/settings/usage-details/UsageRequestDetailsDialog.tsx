@@ -2,6 +2,7 @@ import type { ZCodeUsageRequestDetailsResult } from "@zcode/shared";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useProviderSettingsView } from "@/hooks/useProviderSettingsView.js";
+import { resolveUsageProxyLabel } from "@/settings/usage-stats/usageStatsUiParts.js";
 
 type DetailRow = ZCodeUsageRequestDetailsResult["details"][number];
 
@@ -80,7 +81,7 @@ export function UsageRequestDetailsDialog({
     },
     {
       label: intl.formatMessage({ id: "settings.usageDetails.field.proxy" }),
-      value: detail.proxyDisplayName || detail.proxyPoolId || intl.formatMessage({ id: "settings.usageDetails.value.followGlobal" }),
+      value: resolveUsageProxyLabel(intl, detail),
     },
     { label: intl.formatMessage({ id: "settings.usageDetails.field.status" }), value: detail.status },
     { label: intl.formatMessage({ id: "settings.usageDetails.field.duration" }), value: formatDuration(detail.durationMs) },

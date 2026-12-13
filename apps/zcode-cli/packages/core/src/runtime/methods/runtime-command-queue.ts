@@ -1,3 +1,4 @@
+import { createInputPreemptionAbortReason } from "@zcode/contracts";
 import {
   backgroundBatchTelemetryAttributes,
   telemetryInputOrigin,
@@ -9,6 +10,7 @@ import type { RuntimeCommand, TaskNotificationRuntimeCommand } from "../command-
 import { uuidv7 } from "@zcode/shared";
 import type { AgentRuntimeInternal } from "../internal.js";
 import {
+  isBackgroundSubagentNotice,
   persistBackgroundTaskNotificationBatch,
   shouldSuppressTaskNotificationRuntimeCommand,
 } from "./background-notifications.js";
@@ -90,7 +92,13 @@ export async function drainRuntimeCommandQueue(this: AgentRuntimeInternal): Prom
   }
   // 空闲沿：队列排空，且没有任何在跑 / 排着 / 预留的回合（持着晋升租约、或 prompt 已预留未入队时不算，
   // 那一轮自己排空时会再走到这里）。「run 还欠着决定」的提醒钟从这里起算。
-  if (!hasActiveOrQueuedTurnWork.call(this)) this.workflowBlockedReminder?.sessionIdle();
+  if (!hasActiveOrQueuedTurnWork.call(this)) {
+    this.workflowBlockedReminder?.sessionIdle();
+    // 一轮跑完、队列清空时也调用 onResidencyWorkChanged 的回调：这时 registry 和事件可能都没有变化。
+    // 后台启动的子代理靠这一次判断一轮结束后是否还有后台工作（subagent/child-run-end.ts）。回调方每次都
+    // 自己重新读状态，多调用一次不改变结果。
+    for (const notify of this.workChanged) notify();
+  }
 }
 
 function dequeueNextRunnableBatch(this: AgentRuntimeInternal): readonly RuntimeCommand[] {
@@ -394,7 +402,7 @@ async function runTaskNotificationBatch(
       backgroundSubagentResultConsumed: eligibleCommands.some(
         (command) =>
           command.originMeta?.backgroundSource === "subagent" &&
-          command.originMeta.subagentStall === undefined,
+          !isBackgroundSubagentNotice(command.originMeta),
       ),
       // 同一规则的 workflow 维度：run 的完成 / 提问通知在批里。
       workflowResultConsumed: eligibleCommands.some(
@@ -509,7 +517,14 @@ export function stopActiveForegroundExecution(
   // turn catch 因而把 queueAutoDrain 关闭。把调用意图固定在当前 foreground
   // execution 上，保证超时后迟到的 TurnComplete 仍能保留原队列授权。
   active.preserveQueueAutoDrainOnCancel = options.preserveQueueAutoDrainOnCancel === true;
-  active.controller.abort(new Error(options.reason ?? "foreground execution stopped"));
+  const message = options.reason ?? "foreground execution stopped";
+  // 立即发送的停止原因带结构化标记，沿 turn → executor → Agent → subagent runner 原样传递；
+  // 前台子代理据此转入后台而不是被取消。Stop 等其他停止仍用普通原因。
+  active.controller.abort(
+    active.preserveQueueAutoDrainOnCancel
+      ? createInputPreemptionAbortReason(message)
+      : new Error(message),
+  );
   return {
     kind: "stopped",
     foregroundExecutionId: active.foregroundExecutionId,

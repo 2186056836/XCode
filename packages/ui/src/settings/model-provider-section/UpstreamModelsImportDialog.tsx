@@ -78,7 +78,8 @@ const DEFAULT_BATCH_CONFIG: BatchModelConfigDraft = {
   maxOutputTokensValue: "32000",
   inputFormatValue: {
     supportsText: true,
-    supportsImage: false,
+    // 输入类型没有上游元数据：产品默认勾选「文本 + 图片」。
+    supportsImage: true,
     supportsVideo: false,
     supportsAudio: false,
     supportsPdf: false,
@@ -86,9 +87,9 @@ const DEFAULT_BATCH_CONFIG: BatchModelConfigDraft = {
   supportsJsonSchemaOutputValue: false,
   supportsNativeWebSearchValue: false,
   supportsMidConversationSystemValue: false,
-  // 元数据缺失时的默认档位：disabled/low/high/max 四档（从低到高），
-  // 不再用「关闭/开启」开关档（2026-11-20 产品决策）。
-  reasoningLevelValuesValue: ["disabled", "low", "high", "max"],
+  // 元数据缺失时的默认档位：关 / 低 / 标准 / 高 / 更高 / 最高 六档（从低到高），
+  // 不再用「关闭/开启」开关档（产品决策）。
+  reasoningLevelValuesValue: ["disabled", "low", "medium", "high", "xhigh", "max"],
   reasoningLevelMapValue: "{}",
 };
 
@@ -187,9 +188,12 @@ function buildUpstreamEntryConfig(entry: UpstreamModelEntry | undefined): ModelC
     };
   }
   return {
-    ...(entry.contextWindow !== undefined
-      ? { properties: { contextWindow: entry.contextWindow } }
-      : {}),
+    properties: {
+      ...(entry.contextWindow !== undefined ? { contextWindow: entry.contextWindow } : {}),
+      // 上游模型条目没有输入类型元数据：产品默认勾选「文本 + 图片」，
+      // 视频/PDF 保持关闭。显式写全三个手动叶子，避免 manual 规则校验缺键。
+      inputFormat: { supportsImage: true, supportsVideo: false, supportsPdf: false },
+    },
     ...(Object.keys(optionSpecs).length > 0 ? { optionSpecs } : {}),
   };
 }

@@ -524,6 +524,9 @@ describe("subagent provider-visible prompt assembly", () => {
     expect(systems[0]).toBe("You are XCode, an interactive agent");
     expect(systems[1]).toMatch(/^\n\nMessages from the agent that launched you — .+\n\nNotes:/u);
     expect(systems[1]).not.toContain("<env>");
+    // 主会话的 Finishing work 与 memory notes 两段不进子代理。
+    expect(systems.join("")).not.toContain("# Finishing work");
+    expect(systems.join("")).not.toContain("# Memory, notes and feedback");
     expect(result.metaUserAttachments).toEqual([]);
     expect(result.sections.find((section) => section.source === "env_info")?.content).toContain(
       "# Environment\n",
@@ -552,6 +555,7 @@ describe("subagent provider-visible prompt assembly", () => {
       });
       const parentRequests: any[] = [];
       const childRequests: any[] = [];
+      const permissionRequests: any[] = [];
       let parentCallCount = 0;
 
       const runtime = createTestAgentRuntime(
@@ -571,6 +575,8 @@ describe("subagent provider-visible prompt assembly", () => {
             isGitRepository: false,
           },
           subagents: {
+            // 这些用例按前台 Agent 写成，关闭「Agent 总在后台」开关（07-subagent.md「ZCode 当前实现」）。
+            alwaysBackground: false,
             profiles: [
               {
                 name: "persistent-reviewer",
@@ -587,6 +593,12 @@ describe("subagent provider-visible prompt assembly", () => {
         {
           eventStore,
           fileSystemPort,
+          permissionBroker: {
+            async requestPermission(request) {
+              permissionRequests.push(request);
+              return { decision: "allow" };
+            },
+          },
           modelFactory: createTestModelFactory({
             properties: { supportsNativeWebSearch: true },
             async generateText(request: any) {
@@ -665,6 +677,15 @@ describe("subagent provider-visible prompt assembly", () => {
       expect(childToolNames).toContain("Write");
       expect(childToolNames).not.toContain("Edit");
       expect(childToolNames).not.toContain("Read");
+      expect(permissionRequests).toHaveLength(1);
+      expect(permissionRequests[0]).toMatchObject({
+        input: {
+          content: "Keep reviews concise.",
+          file_path: `${memoryRoot}/review-style.md`,
+        },
+        mode: "build",
+        toolName: "Write",
+      });
       expect(fileSystemPort.createdDirectories).toContain(memoryRoot);
       expect(fileSystemPort.files[`${memoryRoot}/review-style.md`]).toBe("Keep reviews concise.");
       expect(
@@ -717,7 +738,7 @@ describe("subagent provider-visible prompt assembly", () => {
     );
 
     await runtime.executeTurn("first child request");
-    runtime.updateConfig({ language: "zh-CN" });
+    runtime.updateConfig({ outputStyle: undefined });
     await runtime.executeTurn("second child request after refresh");
 
     expect(requests).toHaveLength(2);

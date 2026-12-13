@@ -12,6 +12,10 @@
 > 2026-07-12 语义收口：URL、CUA/DOM CUA、Locator media download、undocumented helper、正则 guidance、
 > `networkidle` 与 `expectNavigation` 按动态有效面重新冻结，详见
 > `2026-07-12-browser-use-runtime-semantics-spec.md`。
+> 2026-11-18 extension 收口：`extension` backend P0 已实现，控制用户自己的 Google Chrome / Microsoft Edge；
+> 由 Desktop Main 经 127.0.0.1 WebSocket 驱动扩展，不需要 native host。默认使用哪个浏览器由设置「默认浏览器」
+> 决定（§5）。行为与边界见 `2026-11-18-chrome-extension-backend-spec.md`；managed CDP 见
+> `2026-07-13-cli-headless-cdp-backend-spec.md`。上文「extension/CDP 只保留注册口」是当时的状态。
 > 2026-07-14 pointer action 收口：`click` / `dblclick` / `setChecked` 不再依赖单个
 > `checkElementStates()` probe。实现必须按以下顺序完成 selector target identity、
 > visible/enabled、滚动、连续 bounding rect 稳定、frame chain 顶层坐标换算、逐层 hit-target
@@ -19,10 +23,10 @@
 
 ## 1. 产品目标
 
-XCode Browser Use 最终应让同一份 browser-use skill/browser-client 在以下三类 backend 上工作：
+ZCode Browser Use 最终应让同一份 browser-use skill/browser-client 在以下三类 backend 上工作：
 
-- `iab`：XCode in-app browser。
-- `extension`：XCode 自有 Chrome extension + native host，控制用户 Chrome。
+- `iab`：ZCode in-app browser。
+- `extension`：ZCode 自有浏览器扩展，控制用户自己的 Google Chrome / Microsoft Edge；Desktop Main 经 127.0.0.1 WebSocket 驱动扩展，不需要 native host。
 - `cdp`：独立、受 feature/security gate 的 CDP backend。
 
 Playwright 是三类 backend 之上的统一 `Tab.playwright` facade，不是 backend。模型对 `agent.browsers` 的选择、对象图、错误、capability、安全确认、tab 生命周期和 response meta，由本规格统一冻结，三类 backend 保持一致。
@@ -30,13 +34,13 @@ Playwright 是三类 backend 之上的统一 `Tab.playwright` facade，不是 ba
 ## 2. 已确认的边界决策
 
 | 决策               | 结论                                                             | 原因                                                                        |
-| ------------------ | ---------------------------------------------------------------- | --------------------------------------------------------------------------- | -------------- | --------------------------------- |
-| backend enum       | `iab                                                             | extension                                                                   | cdp`           | 三类 backend 共用同一 observable contract |
+| ------------------ | ---------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| backend enum       | `iab \| extension \| cdp`                                         | 三类 backend 共用同一 observable contract                                   |
 | Playwright         | Tab API 层                                                       | 避免错误建成第四 backend                                                    |
-| Chrome 资产        | XCode clean-room 自研                                            | 不依赖任何第三方私有插件或二进制                                            |
-| IAB transport      | 保留 XCode Protocol adapter                                      | 兼容 local/remote shared-host 架构                                          |
+| Chrome 资产        | ZCode clean-room 自研                                            | 不依赖任何第三方私有插件或二进制                                            |
+| IAB transport      | 保留 ZCode Protocol adapter                                      | 兼容 local/remote shared-host 架构                                          |
 | browser identity   | descriptor 的 runtime id，不用 type 代替                         | 支持多个 Chrome profile/window/peer                                         |
-| workspace identity | `workspaceIdentity?.trim()                                       |                                                                             | workspacePath` | 遵守隔离语义                      |
+| workspace identity | `workspaceIdentity?.trim() \|\| workspacePath`                    | 遵守隔离语义                                                                |
 | client mode        | 每次 request 必带                                                | 保持 desktop continuous / web replayable 边界                               |
 | API 支持           | capability/API manifest 动态裁剪                                 | 不暴露必定抛错的假方法                                                      |
 | 低层结果           | protocol 保留结构化 result                                       | facade 才 direct-return/throw                                               |
@@ -68,15 +72,16 @@ Node REPL runtime（通用、与 browser-use plugin 解耦）
 
 Backend providers
   ├─ IabBackendConnection
-  │   └─ XCode Protocol → shared host → desktop main → webview guest/CDP
-  ├─ ExtensionBackendConnection
-  │   └─ native pipe → XCode native host → Chrome extension
+  │   └─ ZCode Protocol → shared host → desktop main → webview guest/CDP
+  ├─ Extension backend（Desktop Main ChromeExtensionBrowserBackend，复用 IAB executor）
+  │   └─ ws://127.0.0.1:4782x → ZCode 浏览器扩展（Chrome / Edge）→ chrome.debugger
   └─ CdpBackendConnection
       └─ native pipe/direct gated host → CDP targets
 
-Official plugins
-  ├─ browser: shared client/API/docs + IAB-oriented entry
-  └─ chrome: same shared client/API/docs + extension host/install/diagnostics
+Official plugin
+  └─ browser-use: 三类 backend 共用的 client/API/docs/skill
+Desktop 随包资产
+  └─ 浏览器扩展本体（resources/chrome-extension）与设置页安装引导；没有单独的 chrome 插件
 ```
 
 ## 4. Backend-neutral 契约
@@ -110,7 +115,7 @@ interface BrowserBackendDescriptor {
 - `id` 是 runtime connection identity，可同时存在多个同 type backend。
 - `type` 只表示 backend family。
 - `list()` 只返回真实可达、完成 handshake 的 backend；不允许 facade 伪造 available。
-- metadata 不包含 secret；Chrome 可包含 profile/instance/window selection 所需的非敏感标识。
+- metadata 不包含 secret；extension 带 `browserName`/`browserVersion`/`extensionVersion` 等非敏感标识，Host 按设置另加 `defaultBrowserName`（见 `2026-11-18-chrome-extension-backend-spec.md` §5.1、§6）。
 
 ### 4.2 Session context
 
@@ -223,12 +228,12 @@ IAB 的可见性、默认 tab、活动 tab、pending request 和 cleanup 均按�
   恢复时，producer 必须先重放 Ready，再重放 visibility，禁止只用 visibility 恢复 shell。旧
   `browserGeneration`、不同 `remoteSessionId` 或已经 close 的 tab 的 visibility 一律忽略。
 
-- XCode 在这里采用“browser use 对其所属对话可见”的产品语义；visibility capability 只控制现存
+- ZCode 在这里采用“browser use 对其所属对话可见”的产品语义；visibility capability 只控制现存
   logical shell 的显隐，不承担 logical shell 恢复。
 - `close()` 把 tab 标记为 closed、detach CDP、取消 waiter 并只通知 owner window；迟到 attach 不得复活 tab。
 - `finalize()` 把 tab 标记为 deliverable；IAB 页面在 session 存续期间保持可见。
 - `turnEnded()` 取消该 turn 尚未完成的 request/waiter；已下发动作按 uncertain side-effect 语义返回。
-  XCode IAB 采用进程内默认持久语义：所有 agent-created active/handoff tab 都继续可见、可控，不能因
+  ZCode IAB 采用进程内默认持久语义：所有 agent-created active/handoff tab 都继续可见、可控，不能因
   模型漏调 finalize、已有 handoff、turn 成功/失败而自动关闭。显式 deliverable 和 claimed user tab
   在 turn end 释放给用户，但仍保持可见。
 - `tabs.finalize({ keep })` 只给列入 `keep` 的 tab 应用 `handoff`/`deliverable` 状态；未列入的 tab
@@ -256,6 +261,11 @@ BrowserRegistry 每次需要时刷新或按 TTL/peer event 更新 descriptor。�
 - 同 type 多实例时使用 preferred instance 规则，否则稳定选择第一项。
 - 无匹配抛 `BrowserBackendUnavailableError`，列出当前可用 descriptor，不静默降级到另一 backend。
 
+用户默认浏览器设置：任一 descriptor 带 `metadata.defaultBrowserName` 时，`getDefault()` 与 `getForUrl()` 只在
+`type=extension` 且 `metadata.browserName` 等于该值的 backend 中选择（本地/file target 也一样），没有时抛
+`backend_unavailable`，不降级到 IAB 或其他浏览器；`get(idOrType)` 不受影响。字段由 Desktop Host 按设置
+`browserUseDefaultBrowser` 在每次 discovery 时写入，缺省即下列原规则。详见 `2026-11-18-chrome-extension-backend-spec.md` §5.1。
+
 ### 5.2 `getDefault()`
 
 1. IAB。
@@ -281,9 +291,9 @@ BrowserRegistry 每次需要时刷新或按 TTL/peer event 更新 descriptor。�
 最终状态：
 
 - Node REPL 是通用 runtime，不因 browser-use plugin 被禁用而消失。
-- browser/chrome plugin 携带同一 build 产物的 browser-client、API manifest 和 docs manifest。
+- 官方 browser-use 插件携带同一 build 产物的 browser-client、API manifest 和 docs manifest，三类 backend 共用；extension 本体随 Desktop 发布，不单独做 chrome 插件。
 - skill 在 fresh kernel 中显式 import 并执行一次 setup；重复 setup 幂等。
-- XCode 可保留内部自动 bootstrap 作为迁移兼容，但模型文档和稳定 contract 以插件 asset 为准；迁移期结束后移除 core 私有 facade 实现。
+- ZCode 可保留内部自动 bootstrap 作为迁移兼容，但模型文档和稳定 contract 以插件 asset 为准；迁移期结束后移除 core 私有 facade 实现。
 - plugin disable 只移除相应 skill/client/backend 产品入口，不应破坏通用 Node REPL。
 - official asset staging 的 SEA/Desktop/remote/prebuild 四条链必须包含 `scripts` 和必要平台资产。
 
@@ -418,7 +428,7 @@ download 都必须经合同/E2E 验证；在这些用例通过前，只能宣称
    至少覆盖 heading、paragraph、list、landmark、table、image alt 和稳定定位属性。它不替代第 8.5 节的
    Playwright AI/ARIA 字符串合同。
 7. `dom_cua.get_visible_dom()` 复用同一份丰富 DOM 观察，不得只是名称像 DOM、结果仍只有可交互元素。
-8. XCode 不在导航/点击后自动抓取客户端 preview screenshot。普通 browser command 的 response meta 只携带 marker、backend、browserId、tab/open-tab、sessionEnded 与脱敏 URL；截图只能由模型在视觉分支显式调用。`tab.screenshot()` 只产生内部 PNG bytes，模型调用必须写成 `nodeRepl.emitImage(await tab.screenshot())`，只有该路径才成为模型 image block。
+8. ZCode 不在导航/点击后自动抓取客户端 preview screenshot。普通 browser command 的 response meta 只携带 marker、backend、browserId、tab/open-tab、sessionEnded 与脱敏 URL；截图只能由模型在视觉分支显式调用。`tab.screenshot()` 只产生内部 PNG bytes，模型调用必须写成 `nodeRepl.emitImage(await tab.screenshot())`，只有该路径才成为模型 image block。
 9. `nodeRepl.emitImage(...)` 产生的图片除进入 provider-visible image block 外，还必须通过有界的
    `ToolResult.display` 图片元数据进入工具卡片。UI 在实时 `desktop-continuous` 事件与
    `web-remote-replayable` snapshot/replay 中都直接渲染图片，不再只显示
@@ -575,7 +585,7 @@ IAB 的 locator 与 `domSnapshot()` 必须共享固定版本的 Playwright injec
 
 ### 8.9 输入目标所有权与虚拟 clipboard
 
-2026-07-15 运行日志记录到同一 IAB tab 的 click 成功后约 501ms 才执行 type；这段空窗允许 XCode
+2026-07-15 运行日志记录到同一 IAB tab 的 click 成功后约 501ms 才执行 type；这段空窗允许 ZCode
 composer 的 requestAnimationFrame autofocus 抢回 Electron window focus。旧 executor 随后调用
 `Input.insertText`，没有重新解析网页 active element、frame target 或 input identity，因此存在文本进入
 embedder 主输入框的实际串写风险。
@@ -640,18 +650,24 @@ IAB 的 desktop-continuous 主链继续 direct continuous；手机 web remote �
 
 ## 10. Extension backend
 
-XCode 自研内容：
+> 2026-11-18：P0 已实现，行为与边界见 `2026-11-18-chrome-extension-backend-spec.md`。下面按「已实现 / 未实现」
+> 列出现状。原计划的 native messaging + 签名 native host 方案没有采用：传输改为扩展连接 Desktop Main 的
+> 127.0.0.1 WebSocket，页面语义复用 IAB executor。
 
-- MV3 Chrome extension，使用自有 extension id。
-- 三平台 native messaging manifest 安装器。
-- 自有签名 native host 与版本化 registry。
-- native host ↔ extension 的 framing/JSON-RPC、重连和 heartbeat。
-- Chrome profile/instance/window preference。
-- debugger attach/detach、tab lease/claim/group/finalize。
-- user tabs/history 的授权和最小权限读取。
-- downloads/file chooser/clipboard/dev logs。
-- plugin、extension、native host 的 install/upgrade/remove/stale process reconcile。
-- 安装/权限/运行/profile 的诊断命令和产品 UI。
+已实现（P0）：
+
+- MV3 扩展，自有固定扩展 ID；Google Chrome 与 Microsoft Edge 用同一份扩展。
+- 127.0.0.1 WebSocket 传输、Origin/Host 校验、hello 握手、心跳与断线重连（generation +1）。
+- tab 生命周期：专用窗口 +「ZCode」分组、debugger attach/detach、用户 tab 显式认领、finalize/close/closeSession。
+- 用户点调试提示栏「取消」后不静默重连。
+- 设置「默认浏览器」（内置浏览器 / Google Chrome / Microsoft Edge）与连接状态、安装引导（设置 → 浏览器控制）。
+
+未实现：
+
+- 商店上架与自动安装；目前要用户在开发者模式下加载扩展目录。
+- native messaging 首次握手 + 配对密钥，用来防同一系统用户下的本机进程冒充（安全加固，见扩展规格 §7）。
+- downloads、file chooser、浏览历史、录屏、可见性能力（manifest 已隐藏）。
+- 按浏览器用户资料选择：同一浏览器多个用户资料同时连接时取第一个连上的（已确认不做）。
 
 禁止：
 
@@ -661,7 +677,7 @@ XCode 自研内容：
 
 ## 11. CDP backend
 
-- 独立 backend，不等于“IAB 内部碰巧用 CDP”。XCode 首选把它建成可插拔远端/cloud provider，而不是把 Playwright 进程改名为 CDP。
+- 独立 backend，不等于“IAB 内部碰巧用 CDP”。ZCode 首选把它建成可插拔远端/cloud provider，而不是把 Playwright 进程改名为 CDP。
 - 默认 feature-gated；只连接明确配置/授权的 endpoint。
 - target/context 生命周期独立管理。
 - raw full CDP 是单独 capability，受 allow/block policy 和 enterprise/product gate。
@@ -705,7 +721,7 @@ XCode 自研内容：
 
 内部归一化字段冻结为 `browserUse/backendType/browserId/browserGeneration/openTabIds/tabId/currentUrl/lifecycle`；Node REPL 对模型/客户端暴露时还必须形成 `browser_use`、`zcode/browserUse` 和 `zcode/toolSurface` 外层 marker。`currentUrl` 进入 meta 前必须移除 credential、query 和 hash。失败结果同样带不含敏感数据的 meta。取消发生在 backend action 下发前时错误标记 `sideEffect: "none"`；下发后无法证明动作未发生时标记 `sideEffect: "uncertain"`。
 
-XCode **不在**成功的导航/点击/输入等 side-effect cell 结束后自动截图，也不把截图放进 `zcode/toolSurface` 供工具面板预览：不得因普通页面动作调用 screenshot，也不得把显式 screenshot 结果自动复制成 preview meta。这一取舍只影响工具面板预览，不改变 DOM-first 观察、显式视觉截图或 tab 生命周期。
+ZCode **不在**成功的导航/点击/输入等 side-effect cell 结束后自动截图，也不把截图放进 `zcode/toolSurface` 供工具面板预览：不得因普通页面动作调用 screenshot，也不得把显式 screenshot 结果自动复制成 preview meta。这一取舍只影响工具面板预览，不改变 DOM-first 观察、显式视觉截图或 tab 生命周期。
 
 ### 13.1 Provider-visible IAB ambient context
 
@@ -729,7 +745,7 @@ XCode **不在**成功的导航/点击/输入等 side-effect cell 结束后自�
    - Current URL: ...
    </in-app-browser-context>
 
-   ## My request for XCode:
+   ## My request for ZCode:
    <真实用户输入>
    ```
 
@@ -785,10 +801,10 @@ IAB 应支持以下序列：
    `{ controlledTabs, userTabs }` 作为最终结果统一返回；模型只能在完整结果上做一次效果判断，再在下一
    cell 执行 `tabs.get` 或 `user.claimTab`。禁止先返回 controlled list，再决定是否查询 user tabs。
 6. 导航成功后用 `playwright.domSnapshot()` 获取 AI/ARIA 页面状态，不主动截图。
-7. 可用 `tabs.finalize({ keep: [{ tab, status: "deliverable" }] })` 标记交付/接续状态；XCode IAB 不再
+7. 可用 `tabs.finalize({ keep: [{ tab, status: "deliverable" }] })` 标记交付/接续状态；ZCode IAB 不再
    清理未列入 `keep` 的 tab。无论模型是否调用 finalize，所有未被模型或用户显式关闭的 tab 都在当前
-   XCode 进程内持续保留；退出 XCode 后不承诺恢复。
-8. 所有 browser command 都携带 session/turn/sessionContext，并返回脱敏的 browser-use meta；XCode 不附加自动 preview screenshot。
+   ZCode 进程内持续保留；退出 ZCode 后不承诺恢复。
+8. 所有 browser command 都携带 session/turn/sessionContext，并返回脱敏的 browser-use meta；ZCode 不附加自动 preview screenshot。
 9. stale/missing tab、locator strict violation、locator timeout 的模型可见错误必须给出可执行且有界的
    恢复动作：先刷新 DOM 或枚举并重新取得 tab，再重建 locator；禁止重试同一 locator、用
    `first/last/nth` 掩盖歧义或在没有 snapshot 证据时猜 selector。JS 工具只输出一次错误标题与
@@ -820,6 +836,7 @@ IAB 应支持以下序列：
 - mobile `web-remote-replayable` 不能绕过 snapshot/gap 恢复和阻塞确认。
 - relay/main 不持有 browser task/stream/queue 业务状态；backend registry/lease 属于 shared host/provider。
 - owner/lease 仍用于运行中 task、跨 host command、blocking interaction 和 stale run 防护。
+- extension descriptor 来自本机 Desktop Main，也会出现在手机远控（`web-remote-replayable`）会话的 discovery 里，手机远控时同样能驱动桌面上的 Chrome / Edge；会话隔离键包含 `remoteSessionId`。是否对手机远控隐藏，待产品确认。
 
 ## 15. 交付切面
 
@@ -827,7 +844,7 @@ IAB 应支持以下序列：
 
 - shared/contracts 定义 descriptor/type/context/list result。
 - BrowserControlPort 支持真实 list/discovery 和 browserId-aware execute。
-- XCode Protocol 新增严格 schema 的 browser list，execute 带 browserId/context。
+- ZCode Protocol 新增严格 schema 的 browser list，execute 带 browserId/context。
 - services/host 暴露 IAB adapter descriptor；facade 通过 registry，不再硬编码 IAB。
 - 实现第 5 节 selection 纯函数与单测。
 - 当前只发现 IAB，不宣称 extension/cdp available。
@@ -855,13 +872,16 @@ IAB 应支持以下序列：
 ### Slice D：Plugin/runtime 解耦
 
 - Node REPL 独立化和 browser-use plugin 解耦。
-- shared browser-client 产物进入 browser/chrome plugin 与四条打包链。
+- shared browser-client 产物进入官方 browser-use 插件与四条打包链。
 - fresh kernel 显式 bootstrap、lazy/deferred tool surface。
 
 ### Slice E：Extension
 
-- XCode Chrome extension/native host、安装/升级/诊断/profile selection。
+- ZCode Chrome extension/native host、安装/升级/诊断/profile selection。
 - user tabs/history/claim/finalize 和安全确认。
+
+实施结果（2026-11-18 起）：P0 已完成，范围与未实现项见 §10；native host 改为 127.0.0.1 WebSocket，
+profile selection 改为设置「默认浏览器」按浏览器（Chrome / Edge）选择。
 
 ### Slice F：CDP
 
@@ -898,7 +918,7 @@ IAB 应支持以下序列：
 - action-time confirmation 和防绕过用例通过。
 - response meta、timeout/kernel reset、turnEnded/finalize/cleanup 通过。
 - Desktop local、remote workspace、mobile replayable 都通过隔离与恢复验证。
-- browser/chrome plugin install/disable/upgrade 与 extension/native-host 状态机通过。
+- browser-use 插件 install/disable/upgrade 与浏览器扩展连接状态机（连接、断线重连、用户取消）通过。
 - `pnpm typecheck`、`pnpm lint`、相关 unit/integration/E2E 全部通过。
 
 在此之前，版本说明必须明确当前完成的 slice 和未实现能力，不能用“Browser Use 已完整交付”。

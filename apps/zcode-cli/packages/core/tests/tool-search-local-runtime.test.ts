@@ -24,6 +24,8 @@ import { MessageHistoryImpl } from "../src/agent/message-history.js";
 import { hydrateMessageHistoryFromSession } from "../src/agent/session-history-hydrator.js";
 import { buildProviderRequestMessages } from "../src/runtime/helpers/provider-request-messages.js";
 
+const REQUESTED_TIMEOUT_MS = 90_000;
+
 it.each(["off", "on"] as const)(
   "persists one target lifecycle and restores wrapper history through fork, modes and compact (stream=%s)",
   async (modelStreaming) => {
@@ -58,7 +60,7 @@ it.each(["off", "on"] as const)(
             ? {
                 id: "invoke",
                 name: "DeferredToolCall",
-                input: { name: "Lookup", input: { value: 7 } },
+                input: { name: "Lookup", input: { value: 7 }, timeout: REQUESTED_TIMEOUT_MS },
               }
             : undefined;
       return {
@@ -145,7 +147,18 @@ it.each(["off", "on"] as const)(
         time: { created: 1, updated: 1 },
       });
       const runtime = makeRuntime("local");
+      const executeSchedule = vi.spyOn(
+        (runtime as unknown as AgentRuntimeInternal).executor,
+        "executeSchedule",
+      );
       await runtime.executeTurn("Find Lookup and call it.");
+      expect(executeSchedule.mock.calls.flatMap(([calls]) => calls)).toContainEqual({
+        id: "invoke",
+        name: "Lookup",
+        input: { value: 7 },
+        modelCallWrapper: "DeferredToolCall",
+        deferredToolTimeoutMs: REQUESTED_TIMEOUT_MS,
+      });
       expect(handler).toHaveBeenCalledTimes(1);
       expect(hook).toHaveBeenCalledTimes(1);
       expect(requests).toHaveLength(3);
@@ -175,13 +188,14 @@ it.each(["off", "on"] as const)(
       ).toEqual({
         id: "invoke",
         name: "DeferredToolCall",
-        input: { name: "Lookup", input: { value: 7 } },
+        input: { name: "Lookup", input: { value: 7 }, timeout: REQUESTED_TIMEOUT_MS },
         ...(modelStreaming === "on" ? { blockIndex: 0 } : {}),
       });
       expect(
         JSON.stringify(requests[2]!.messages.find((m) => m.toolCallId === "invoke")?.content),
       ).toContain("9");
       expect(JSON.stringify(requests)).not.toContain("modelCallWrapper");
+      expect(JSON.stringify(requests)).not.toContain("deferredToolTimeoutMs");
       const rows = await store.messages({ sessionID: sessionId });
       const parts = rows.flatMap((row) => row.parts).filter((part) => part.type === "tool");
       expect(parts).toHaveLength(2);
@@ -189,6 +203,7 @@ it.each(["off", "on"] as const)(
         tool: "Lookup",
         metadata: {
           modelCallWrapper: "DeferredToolCall",
+          deferredToolTimeoutMs: REQUESTED_TIMEOUT_MS,
         },
         state: { status: "completed", input: { value: 7 } },
       });
@@ -215,7 +230,7 @@ it.each(["off", "on"] as const)(
         if (retained)
           expect(calls.find((call) => call.id === "invoke")).toMatchObject({
             name: "DeferredToolCall",
-            input: { name: "Lookup", input: { value: 7 } },
+            input: { name: "Lookup", input: { value: 7 }, timeout: REQUESTED_TIMEOUT_MS },
           });
       }
       const liveHistory = (
@@ -229,6 +244,7 @@ it.each(["off", "on"] as const)(
         name: "Lookup",
         input: { value: 7 },
         modelCallWrapper: "DeferredToolCall",
+        deferredToolTimeoutMs: REQUESTED_TIMEOUT_MS,
       });
       const invocationParts = savedParts.filter(
         (part) => part.type === "tool" && part.callID === "invoke",
@@ -243,6 +259,7 @@ it.each(["off", "on"] as const)(
           tool: "Lookup",
           metadata: {
             modelCallWrapper: "DeferredToolCall",
+            deferredToolTimeoutMs: REQUESTED_TIMEOUT_MS,
           },
         });
       const forkedId = createSessionId("local-search-fork");
@@ -270,7 +287,7 @@ it.each(["off", "on"] as const)(
           .find((c) => c.name === "DeferredToolCall");
         expect(invocation).toMatchObject({
           name: "DeferredToolCall",
-          input: { name: "Lookup", input: { value: 7 } },
+          input: { name: "Lookup", input: { value: 7 }, timeout: REQUESTED_TIMEOUT_MS },
         });
         const result = request.messages.find(
           (m) =>
@@ -389,6 +406,7 @@ it.each(["off", "on"] as const)(
           name: "Lookup",
           input: { value: 7 },
           modelCallWrapper: "DeferredToolCall",
+          deferredToolTimeoutMs: REQUESTED_TIMEOUT_MS,
         });
         const result = history.find(
           (entry) => entry.kind !== "attachment" && entry.message.toolCallId === "invoke",

@@ -4,8 +4,7 @@
  * i18n key `chat.empty.greeting.*` 一直保留）；边界时刻自动换档逻辑保真。
  * 手机远控复用同一组件，但继续保留 20px 紧凑标题；桌面草稿首页才按标题自身宽度适配。
  */
-import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
-import darkEmptyStateLogoUrl from "@/assets/Z.svg";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
@@ -182,9 +181,8 @@ export function ConversationDraftEmptyState({
       <div
         aria-hidden="true"
         className={cn(
-          // 背景水印取 75% 尺寸：原来 min(72vw,25rem) 在宽屏上占满 400px，
-          // 比问候语还抢眼。等比缩到 54vw / 18.75rem，偏移量一起收。
-          "pointer-events-none absolute left-1/2 top-1/2 aspect-[5/4] w-[min(54vw,18.75rem)] -mt-[1.875rem]",
+          // 占位盒、中心偏移都与上游一致（400×320、-mt-10）：背景水印只换字形，不另缩尺寸。
+          "pointer-events-none absolute left-1/2 top-1/2 aspect-[5/4] w-[min(72vw,25rem)] -mt-10",
           "-translate-x-1/2 -translate-y-1/2 text-foreground-subtlest",
         )}
       >
@@ -214,32 +212,52 @@ export function ConversationDraftEmptyState({
   );
 }
 
+/** 品牌 X 的顶点（独立画布 300×300 里 x/y 都是 0→299.1），按上游 Z 的包围盒换算成绝对坐标。 */
+const X_EMPTY_LOGO_PATHS = {
+  // 浅色：上游 Z 在 400×320 画布里的包围盒 x 1.03→398.97、y 0.5→319.5；X 同高 319、同中心。
+  light:
+    "M40.5 0.5 L160.805 141.389 L40.5 319.5 L143.207 319.5 L216.585 210.82 L311.506 318.54 L350.648 319.5 L238.129 180.531 L359.5 0.5 L259.673 0.5 L178.509 116.965 L81.562 3.486 Z M308.627 25.99 L133.502 289.104 L92.334 294.01 L270.445 27.91 Z",
+  // 深色：Z.svg 的 436×360 画布，Z 包围盒 x 19→416.94、y 21→340；X 同高 319、同中心。
+  dark:
+    "M58.47 21 L178.775 161.889 L58.47 340 L161.177 340 L234.555 231.32 L329.476 339.04 L368.618 340 L256.099 201.031 L377.47 21 L277.643 21 L196.479 137.465 L99.532 23.986 Z M326.596 46.49 L151.472 309.604 L110.304 314.51 L288.415 48.41 Z",
+} as const;
+
 function ZCodeEmptyStateLogo({ className }: { className?: string }) {
   // 品牌 X：自 app-logo 里扣出的白色空心 X，轮廓追踪→RDP 简化成 SVG path。
-  // 内联引用（同原 Z）：fill=currentColor 吃到容器 text-foreground-subtlest，
-  // 深浅主题自动适配；bottom 渐隐让水印不抢背景。
+  // 画布和包围盒跟上游同位置的 Z 一致（浅色 400×320、深色 Z.svg 436×360），X 按同高同中心放进去：
+  // 占位盒怎么缩放，X 的高度都和上游 Z 相同。内联引用（同原 Z）：fill=currentColor 吃到容器
+  // text-foreground-subtlest，深浅主题自动适配；bottom 渐隐让水印不抢背景。
+  const fadeMask = [
+    "[-webkit-mask-image:linear-gradient(to_bottom,black_0%,transparent_78%,transparent_100%)]",
+    "[-webkit-mask-repeat:no-repeat] [-webkit-mask-size:100%_100%]",
+    "[mask-image:linear-gradient(to_bottom,black_0%,transparent_78%,transparent_100%)]",
+    "[mask-repeat:no-repeat] [mask-size:100%_100%]",
+  ];
   return (
-    <svg
-      aria-hidden="true"
-      className={cn(
-        className,
-        "opacity-40",
-        "[-webkit-mask-image:linear-gradient(to_bottom,black_0%,transparent_78%,transparent_100%)]",
-        "[-webkit-mask-repeat:no-repeat] [-webkit-mask-size:100%_100%]",
-        "[mask-image:linear-gradient(to_bottom,black_0%,transparent_78%,transparent_100%)]",
-        "[mask-repeat:no-repeat] [mask-size:100%_100%]",
-      )}
-      width="400"
-      height="400"
-      viewBox="0 0 300 300"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-    >
-      <path
-        d="M0 0 L112.8 132.1 L0 299.1 L96.3 299.1 L165.1 197.2 L254.1 298.2 L290.8 299.1 L185.3 168.8 L299.1 0 L205.5 0 L129.4 109.2 L38.5 2.8 Z M251.4 23.9 L87.2 270.6 L48.6 275.2 L215.6 25.7 Z"
-        fill="currentColor"
-        fill-rule="evenodd"
-      />
-    </svg>
+    <>
+      <svg
+        aria-hidden="true"
+        className={cn(className, "opacity-40 dark:hidden", fadeMask)}
+        width="400"
+        height="320"
+        viewBox="0 0 400 320"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path d={X_EMPTY_LOGO_PATHS.light} fill="currentColor" fillRule="evenodd" />
+      </svg>
+      <svg
+        aria-hidden="true"
+        data-v4-draft-logo="dark"
+        className={cn(className, "hidden opacity-40 dark:block", fadeMask)}
+        width="436"
+        height="360"
+        viewBox="0 0 436 360"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path d={X_EMPTY_LOGO_PATHS.dark} fill="currentColor" fillRule="evenodd" />
+      </svg>
+    </>
   );
 }

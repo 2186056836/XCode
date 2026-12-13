@@ -188,16 +188,16 @@ Web Remote / Mobile -> Memory 开关 + 本地桌面端查看提示
                                       `- 不调用 catalog service
 ```
 
-本地 viewer 的数据范围固定为当前本地 app profile：
+本地 viewer 只读取本机内置 Agent 的默认存储：
 
 ```text
-<data-root>/cli/memories/projects/<project-key>/memory/
+<os-home>/.zcode/cli/memories/projects/<project-key>/memory/
   MEMORY.md
   <fact-name>.md
 ```
 
-- 不聚合 SSH、WSL、Docker 等远端 Host，不读取 custom-agent Memory，也不发现项目级外部
-  `storage.dir`。
+- `<os-home>` 沿用 CLI 展开 `~` 的 `os.homedir()` 规则。Desktop `dataBaseDir` 改变不迁移这些文件；viewer 始终读同一目录，不扫描或回退到 App 数据根。
+- 不聚合 SSH、WSL、Docker 等远端 Host，不读取 custom-agent Memory，也不发现外部 `storage.dir`。
 - Desktop Settings 中整个 Memory viewer 固定使用本地 Base Host services；即使当前激活的是
   SSH、WSL 或 Docker workspace，Markdown 中的本地图片也只通过本地 FileService 读取，不会
   路由到远端 Host。HTTP(S) 图片继续沿用现有 Markdown renderer 的浏览器加载行为。
@@ -231,7 +231,7 @@ Web Remote / Mobile -> Memory 开关 + 本地桌面端查看提示
 - viewer 只读，不提供编辑、删除、项目/文件/正文搜索或导出。Desktop 且存在可返回的 Workspace
   Shell 时，项目列表行提供“打开 Memory”和“打开文件树”两个入口：“打开 Memory”进入现有项目
   Memory 列表；“打开文件树”只在用户点击后，由本地 Base Host 按已校验的 opaque workspace id
-  解析 `<data-root>/cli/memories/projects/<project-key>/memory/`，再复用 Markdown 本地目录链接的
+  解析 `<os-home>/.zcode/cli/memories/projects/<project-key>/memory/`，再复用 Markdown 本地目录链接的
   `stat -> temporary external WorkspaceFileTree` 链路打开该 Memory 目录。Renderer 不自行拼接 data
   root，目录解析不创建目录、不读取正文、不启动 Runtime；Web Remote / Mobile 和无 Workspace Shell
   的独立 Settings 不展示该入口。
@@ -349,19 +349,15 @@ Memory 规则仍在 system，索引正文和指令文件保留在 `context_prefi
 
 ### 4.1 Foreground 工具权限
 
-Memory 特殊权限在已有全局 tool、路径与显式 deny/ask 判断之后生效：
+前台对 project Memory 与 custom-agent Memory 目录的文件写入**不享有按路径免审批豁免**，统一遵循既有全局 `PermissionService` 模式、项目规则与 Hook 判定：
 
-- 仅 Main-equivalent runtime 或声明 custom Memory scope 的 child 可获得对应 root 权限。
-- 只自动允许 root 内、不包含既有敏感 path segment 的小写 `.md` Write/Edit。
-- 权限顺序：显式 tool/path deny/ask 优先；合格 Memory 写入先于 generic
-  plan-mode non-read-only block，因此 Plan mode 仍可写 project Memory。
-- root 外路径、非小写 `.md`、敏感路径和其他工具继续走原权限策略。
+- 默认 `build` 模式下，前台 `Write` / `Edit` 写入 memory 目录（含 `MEMORY.md`、事实 `.md` 文件及自定义 agent memory 目录）必须进入 permission broker 请求用户确认；用户拒绝时不得落盘，用户批准后按正常写盘与 frontmatter 归属标记流程执行。
+- `plan` 模式下，前台对 memory 目录的 `Write` / `Edit` 继续按 `mode.plan.nonReadOnly` 拒绝，不得覆写为放行。
+- 原因：前台按路径免审批会让未受信任输入在默认 `build` 或 `plan` 模式下零弹窗改写工作区外目录（尤其是会在后续会话进入 `context_prefix` 指令区的 `MEMORY.md`），形成跨会话指令注入风险。
+- 后台 Memory Agent（Extraction / Dream）运行在独立的 `yolo` 执行器中，由第 6 节的 `evaluateMemoryAgentToolPolicy` 白名单拦截工具调用，不依赖前台路径豁免。
 - Bash 保持 foreground 原有全局权限语义；Memory 不增加 shell parser、虚拟只读挂载或回滚。
 - 不为 Memory 新增 Read 工具或 Read 特殊授权。现有 runtime 若本来注册 Read，仍按原权限执行。
-- `PermissionRequest` hook 返回 `updatedInput` 时，先完成既有输入规范化和 schema 校验，再对
-  修改后的输入重新执行最终权限检查；不得沿用修改前的 Memory 判定，也不得重新运行
-  `PreToolUse` 或 `PermissionRequest` hook。修改后仍命中受保护 ask（当前为 project ask 或
-  Memory target ask）的输入进入既有 permission broker。
+- `PermissionRequest` hook 返回 `updatedInput` 时，先完成既有输入规范化和 schema 校验，再对修改后的输入重新执行最终权限检查；不得重新运行 `PreToolUse` 或 `PermissionRequest` hook。修改后仍命中受保护 ask（当前为 project ask 或命中 memory 目录的 `Write` / `Edit` ask）的输入必须进入既有 permission broker，不得通过 hook 重写目标路径绕过用户确认。
 
 ## 5. Project Memory Retrieval 双分支
 
@@ -599,10 +595,20 @@ tools 不因受限执行策略被裁剪。工具在执行前按以下窄策略�
   `<tool_use_error>Error: No such tool available: <RAW_TOOL_NAME></tool_use_error>`，不进入
   Memory 权限策略，也不执行工具。
 - 仅允许当前实际注册的 `Read`、`Grep`、`Glob`；不为 Memory 补注册缺失工具。
-- 允许 read-only Bash。
+- 允许 read-only Bash。按 Memory Agent 实际执行的 shell 选语法：会经 cmd.exe 执行时（`cmd`，含 2026-11-17 起
+  Windows 找不到 Git Bash 时的回落；兼容旧的 Windows `legacy-shell`）走与 foreground 相同的 CMD 只读策略；其余（`posix` / `git-bash` / 未初始化，
+  以及 POSIX 上回落到 `/bin/sh` 的 `legacy-shell`）按 Bash AST。POSIX `legacy-shell` 与 foreground 不同
+  （foreground 对它不给只读），这是有意保持修复前的 Memory 行为：`/bin/sh` 同样把 `#` 当注释，下述 CMD 绕过不成立。
 - 允许 project Memory root 内、不包含既有敏感 path segment 的 `.md` Write/Edit。
-- 允许 project Memory root 内、非递归、无 glob/redirect/env 的 `rm` `.md`。
+- 允许 project Memory root 内、非递归、无 glob/redirect/env 的 `rm` `.md`。这条只能用 Bash AST 证明，
+  会经 cmd.exe 执行时不放行。
 - 拒绝 MCP、Agent、网络访问和 workspace mutation。
+
+Memory Agent 是后台流程，不让用户感知：executor 以 yolo 执行、permission broker 一律拒绝，不弹审批；
+上面的策略是唯一闸门，只有放行和拒绝，判不了就拒绝。拒绝只回给 Memory 模型，用户界面没有任何提示。
+策略和 executor 读同一份 shell 选择：`captureProjectMemoryAgentContext` 捕获会话的 `bashShellSelection`，
+判定和执行都用这份快照。原因（ZP-20261103-14）：原来直接用 Bash AST 判只读，会话 shell 是 CMD 时
+`type # & python x.py` 在 Bash 里只剩 `type`，cmd.exe 却会执行 `&` 后面的命令，等于在后台绕过审批执行任意命令。
 
 拒绝结果会作为 tool result 进入下一轮 Memory Agent provider request，因此文本也是冻结合同：
 
@@ -839,10 +845,10 @@ XCode 当前没有的工具也属于明确的 tool-inventory 差异；不得为�
 | Config/root            | Settings 默认/持久化；新建/cold resume 重读；active/child 继承；enabled/use；local/remote identity；resume 重算；旧 root 不读取；mkdir failure                                                                                                                                                                         |
 | Retrieval branch       | `false -> default-index`、`true -> semantic-recall`；pointer/index 与 Selector/Recall 两组互斥；原始 boolean 只定义一次                                                                                                                                                                                                |
 | Main prompt/index      | 两种 Main prompt exact fixture；default 分支非空 `MEMORY.md` 的 exact request user-context source；任意非空 instruction source（包括 `MEMORY.md`）使 `context_prefix` 渲染一次指令 preamble；leading frontmatter/顶层 HTML comment 清理；缺失/空/不可读不注入；semantic 分支在读取前跳过；200 行/25,000 字符截断；磁盘原文 read-state 与 partial 标记；运行中不刷新、冷恢复与 compaction 后变化时追加增量（已发公告不改写）、新 session 重读；四种 Main task；三种 child 排除 |
-| Permission/file write  | root containment；小写 `.md`；敏感 segment；Write/Edit allow/deny；缺失 originSessionId 时同时补入 `node_type: memory`，已有非空 origin 的文件原样保留；Bash 不变                                                                                                                                                      |
+| Permission/file write  | 前台对 project/custom Memory 的 Write/Edit 不免审批：默认 `build` 走确认（拒绝不写盘、批准后补齐 `node_type: memory` 与 `originSessionId`，已有非空 origin 原样保留），`plan` 按 `mode.plan.nonReadOnly` 拒绝；`PermissionRequest` hook 改写目标到 memory 目录（含普通 `.md`、`MEMORY.md` 与敏感路径）均重新进入 permission broker；Bash 不变 |
 | Recall default branch  | 保留 pointer/index；Main turn 不扫描、不发 Selector、不注入 `relevant_memory`                                                                                                                                                                                                                                          |
 | Recall semantic branch | 无 pointer/index；branch-aware lifecycle 覆盖 prefetch、完整 tool batch 后 consume、recursive scan、selector schema、order/duplicate、正文限制、stale 与 61,440 gate；不增加 Runtime override                                                                                                                          |
-| Extraction             | success/error/abort；direct write；独立 3-word block；cursor；同边界 snapshot；Rewind 后不取消；running+latest；第 5 turn；header refresh；session close 拒绝新调度、丢弃 pending、abort running 并有界 drain；remote workspace 照常调度                                                                                                       |
+| Extraction             | success/error/abort；direct write；独立 3-word block；cursor；同边界 snapshot；Rewind 后不取消；running+latest；第 5 turn；header refresh；session close 拒绝新调度、丢弃 pending、abort running 并有界 drain；remote workspace 照常调度；Bash 按会话 shell 快照判定：经 cmd.exe 执行（cmd / Windows legacy-shell）时 `type # & ...`、`rm <root>/a.md` 被拒，CMD 只读命令放行；posix / git-bash / POSIX legacy-shell 行为不变（策略单测），快照传到策略且被拒命令不到执行端（runtime 用例） |
 | Headless Extraction    | `-p/--prompt` 与 `--target` 注入内部 `extractionEnabled=false`；Main prompt/index/Recall 保持；不读取 Extraction snapshot、不创建 scheduler、不发 Extraction 请求、不推进 cursor、不写 Memory 文件；TUI/app-server 默认行为不变                                                                                      |
 | Dream                  | 无 active trigger；handler 的 24h/5 transcript mtimes/10m gate；lock；第 50 turn；filesTouched；one-shot memory_update；`/dream` 为 Unknown command                                                                                                                                                                    |
 | Custom agent           | exact enum；三 scope；agent key；empty/truncated index；Write/Edit augmentation；Read intentional diff；disallowedTools                                                                                                                                                                                                |
@@ -877,7 +883,8 @@ focused tests；它证明这些规则已经在真实 Runtime 链路中正确组�
    child 写入同样补齐 `node_type: memory` 与 `originSessionId`。
 6. 在 Settings 关闭 Memory 后，当前 Session 保持原值；新建 Session 的 provider
    request 不含 Main/custom Memory prompt，不发 selector/Extraction 请求，也不创建
-   project/custom Memory root。重新开启后再新建 Session 恢复 Memory，无需热更新已有
+   project/custom Memory root。默认 prompt 总会发送 `# Memory, notes and feedback` 段
+   （见 `../loop/system-prompt-contract.md`），它与 Memory 开关无关，不算 Memory prompt。重新开启后再新建 Session 恢复 Memory，无需热更新已有
    Runtime。
 7. 当 Extraction provider request 已开始但尚未返回时关闭 session：close 在短预算内完成，
    running request 收到 abort，latest pending 被丢弃，迟到的 tool-use 响应不能写文件或触发

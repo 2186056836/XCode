@@ -1,4 +1,4 @@
-/* eslint-disable max-lines -- APC01-APC15 共用真实 Host stat、Browser/Preview Pane 与 cold-resume fixture。 */
+/* eslint-disable max-lines -- APC01-APC17 共用真实 Host stat、Browser/Preview Pane 与 cold-resume fixture。 */
 import {
   copyFile,
   mkdir,
@@ -114,6 +114,39 @@ describe("Assistant Preview Cards E2E", () => {
     await waitForBrowserSurface(fixtureRootUrl, "APC01_LOCAL_URL_PAGE");
   }).timeout(180_000);
 
+  // Bugfix 回归：本机网址后紧跟「）」等中文标点时，卡片曾把后面的中文一起算进网址，
+  // 标题变成「admin）里给模型……」；`localhost.example.com` 也曾被截成 localhost 出卡。
+  // 断言读 data-preview-card-title 的完整标题，不能用包含匹配（旧标题也包含 admin）。
+  it("APC16: 本机网址紧跟中文标点、强调符或非本机主机名时，卡片只取网址本身", async () => {
+    await prepareCase();
+    const boundaryMarker = `${CASE_MARKER}_URL_BOUNDARY`;
+    await sendV4Prompt(
+      `${boundaryMarker}: reply with local URLs next to CJK punctuation. E2E_BROWSER_FIXTURE_URL:${fixtureRootUrl}`,
+    );
+    await waitForCompleted(`${boundaryMarker}_DONE`);
+    await waitForExactPreviewCardTitles([
+      "admin",
+      "apc16-lenticular",
+      "apc16-corner",
+      "apc16-book",
+      "apc16-quote",
+      "apc16-ellipsis",
+      "apc16-dash",
+      "apc16-ascii",
+      "apc16-ideographic",
+      "apc16-query",
+    ]);
+    await clickPreviewCard("admin");
+    await waitForBrowserSurface(`${fixtureRootUrl}/admin`, "APC01_LOCAL_URL_PAGE");
+    await closeSidePanes();
+
+    await prepareCase();
+    const mixedMarker = `${CASE_MARKER}_URL_MIXED`;
+    await sendV4Prompt(`${mixedMarker}: reply with mixed local and non-local URL forms.`);
+    await waitForCompleted(`${mixedMarker}_DONE`);
+    await waitForExactPreviewCardTitles(["APC16 面板", "apc16-period", "报告.html", "apc16-bold"]);
+  }).timeout(240_000);
+
   it("APC02: interrupted turn 在 URL 已到达后 Stop，卡片只在终态出现", async () => {
     await prepareCase();
     const marker = `${CASE_MARKER}_INTERRUPTED`;
@@ -159,6 +192,15 @@ describe("Assistant Preview Cards E2E", () => {
     await materializeStaleSourceFiles();
     const marker = `${CASE_MARKER}_OFFICE`;
     await sendV4Prompt(`${marker}_PPTX: report the prepared Office files and one missing PDF.`);
+    // 失败原因：PPTX 自动打开只在本 renderer 观察到 running 边沿后武装（冷恢复直接落在
+    // completedSuccess 不应自动打开）。fixture 整轮仅几十毫秒，running 与 completedSuccess
+    // 会被合并到同一次渲染，门控没武装，Preview Pane 始终不出现。
+    // fixture 延迟回复，这里先确认 UI 已渲染出运行态（可停止）再等完成，边沿才可观察。
+    await waitForV4Pane(
+      (snapshot) => snapshot.canStop,
+      "Office PPTX 轮次没有进入可观察的 running 态",
+      30_000,
+    );
     await waitForCompleted(`${marker}_PPTX_DONE`);
 
     const officeTitles = [...OFFICE_FILES].reverse().map((item) => item.name);
@@ -220,6 +262,11 @@ describe("Assistant Preview Cards E2E", () => {
           const dropdown = await browser.$(
             '[data-slot="dropdown-menu-content"][data-state="open"]',
           );
+          await dropdown.waitForDisplayed();
+          // 修复原因：下拉刚显示时候选仍在加载，约 8ms 就 moveTo 到 More，菜单随后按候选重排，
+          // 单次 hover 丢失后 [data-file-application-list] 不再出现（死等 5s）。
+          // 复用 assertApplicationMenu 的就绪条件，候选落定后再 hover。
+          await waitForApplicationMenuReady(dropdown, applications);
           await dropdown.$(".file-application-more-trigger").moveTo();
           const list = await browser.$("[data-file-application-list]");
           await list.waitForDisplayed();
@@ -232,7 +279,10 @@ describe("Assistant Preview Cards E2E", () => {
           });
           const [call] = await readFileApplicationMenuProbe();
           expect(call?.applicationId).toBe("apc-app-8");
-          expect(call?.target.path).toBe(targetPath);
+          // 修复原因：Windows 路径大小写不敏感，应用实际路径目录大小写可能与 realpath 不同，Windows 上按小写比较。
+          expect(
+            process.platform === "win32" ? call?.target.path.toLowerCase() : call?.target.path,
+          ).toBe(process.platform === "win32" ? targetPath.toLowerCase() : targetPath);
           expect(call?.target.pathKind).toBe("file");
         }
       } finally {
@@ -242,6 +292,154 @@ describe("Assistant Preview Cards E2E", () => {
       }
     }
   }).timeout(240_000);
+
+  it("APC17: 关联应用查询慢时右键菜单不跳动，菜单刚变化时的点击不误触发", async () => {
+    // 关联应用缓存在渲染进程内存里，本 spec 前面的用例（APC07/APC14）已查过 Office 类型；
+    // 重启进入同一工作区，第 1 步才是真正的冷查询。
+    await restartIntoWorkspacePreservingProfile();
+    await prepareCase();
+    await materializeOfficeFixtures();
+    const marker = `${CASE_MARKER}_OFFICE`;
+    await sendV4Prompt(`${marker}_PPTX: report the prepared Office files and one missing PDF.`);
+    await waitForCompleted(`${marker}_PPTX_DONE`);
+    await waitForPreviewCards([...OFFICE_FILES].reverse().map((item) => item.name));
+    await closeSidePanes();
+    const filename = "年度 总结.xlsx";
+    const targetPath = await realpath(join(CASE_ROOT, "office", filename));
+    const row = await browser.$(`[data-preview-card-title="${filename}"]`);
+    const menuSelector = '[data-slot="context-menu-content"][data-state="open"]';
+    const fourApps = Array.from({ length: 4 }, (_, index) => ({
+      id: `apc17-app-${index}`,
+      name: `APC17 Application ${index}`,
+      isDefault: index === 0,
+    }));
+    const revealCount = async () =>
+      (await readFileLocateProbe()).length + (await readFileManagerRevealProbe()).length;
+    const revealTop = () =>
+      browser.execute(
+        (selector, labelSource) => {
+          const label = new RegExp(labelSource);
+          const item = Array.from(
+            document.querySelector(selector)?.querySelectorAll<HTMLElement>('[role="menuitem"]') ??
+              [],
+          ).find((candidate) => label.test(candidate.textContent?.trim() ?? ""));
+          return item ? Math.round(item.getBoundingClientRect().top) : null;
+        },
+        menuSelector,
+        FILE_MANAGER_LABEL.source,
+      );
+
+    // 弹出动画（zoom-in-95）期间 getBoundingClientRect 含缩放，必须等动画结束再量位置。
+    const waitMenuAnimations = () =>
+      browser.waitUntil(
+        () =>
+          browser.execute((selector) => {
+            const menu = document.querySelector(selector);
+            return Boolean(
+              menu?.getAnimations({ subtree: true }).every((item) => item.playState !== "running"),
+            );
+          }, menuSelector),
+        { timeout: 5_000, timeoutMsg: "右键菜单打开动画没有结束" },
+      );
+
+    // 1) 首次查询慢：弹出时用占位行占位，而不是单行「加载中」。
+    await installFileApplicationMenuProbe(targetPath, fourApps, { delayMs: 1_500 });
+    try {
+      await row.click({ button: "right" });
+      const menu = await browser.$(menuSelector);
+      await menu.waitForDisplayed();
+      expect(await menu.$("[data-file-application-placeholder]").isExisting()).toBe(true);
+      expect(await menu.getText()).not.toMatch(/^(Loading|加载中)[….]*$/m);
+      await waitMenuAnimations();
+      const coldTop = await revealTop();
+      expect(coldTop).not.toBeNull();
+      await waitForApplicationMenuReady(menu, fourApps);
+      // 占位行数 = 3 直出 + 更多，结果回来后定位项不挪位置。
+      expect(await revealTop()).toBe(coldTop);
+      await browser.keys("Escape");
+
+      // 2) 再次右键同类型文件：缓存直接给出完整候选，后台刷新回来后定位项位置不变。
+      await row.click({ button: "right" });
+      await browser.$(menuSelector).waitForDisplayed();
+      const ids = await browser
+        .$(menuSelector)
+        .$$("[data-file-application-direct]")
+        .map((item) => item.getAttribute("data-file-application-direct"));
+      expect(ids).toEqual(fourApps.slice(0, 3).map((app) => app.id));
+      expect(
+        await browser.$(menuSelector).$("[data-file-application-placeholder]").isExisting(),
+      ).toBe(false);
+      await waitMenuAnimations();
+      const topAtOpen = await revealTop();
+      expect(topAtOpen).not.toBeNull();
+      await browser.pause(2_000);
+      expect(await revealTop()).toBe(topAtOpen);
+      await browser.keys("Escape");
+    } finally {
+      await browser.keys("Escape");
+      await restoreFileApplicationMenuProbe();
+    }
+
+    // 3) 刷新结果与缓存不同（4 → 1 个候选），菜单变短：变化后立刻点定位项不生效、菜单保持打开；
+    //    稳定后再点只派发一次定位。
+    await installFileApplicationMenuProbe(targetPath, fourApps.slice(0, 1), { delayMs: 800 });
+    try {
+      await row.click({ button: "right" });
+      await browser.$(menuSelector).waitForDisplayed();
+      // 在页面里等高度变化的同一刻点击，避免 WebDriver 往返延迟越过 400ms 窗口。
+      const clickedDuringShift = await browser.executeAsync(
+        (selector, labelSource, done) => {
+          const content = document.querySelector(selector);
+          if (!content) return done(false);
+          const label = new RegExp(labelSource);
+          const clickReveal = () => {
+            const item = Array.from(
+              content.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+            ).find((candidate) => label.test(candidate.textContent?.trim() ?? ""));
+            if (!item) return done(false);
+            item.dispatchEvent(
+              new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
+            );
+            item.dispatchEvent(
+              new PointerEvent("pointerup", { bubbles: true, pointerType: "mouse" }),
+            );
+            item.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+            done(true);
+          };
+          const observer = new MutationObserver(() => {
+            if (!content.hasAttribute("data-layout-settling")) return;
+            observer.disconnect();
+            clickReveal();
+          });
+          observer.observe(content, {
+            attributes: true,
+            attributeFilter: ["data-layout-settling"],
+          });
+          setTimeout(() => {
+            observer.disconnect();
+            done(false);
+          }, 5_000);
+        },
+        menuSelector,
+        FILE_MANAGER_LABEL.source,
+      );
+      expect(clickedDuringShift).toBe(true);
+      await browser.pause(300);
+      expect(await revealCount()).toBe(0);
+      expect(await browser.$(menuSelector).isExisting()).toBe(true);
+      await clickOpenMenuItem("context-menu", FILE_MANAGER_LABEL);
+      await browser.waitUntil(async () => (await revealCount()) === 1, {
+        timeout: 10_000,
+        timeoutMsg: "菜单稳定后点击定位项没有派发",
+      });
+      await browser.pause(500);
+      expect(await revealCount()).toBe(1);
+      expect(await readFileApplicationMenuProbe()).toEqual([]);
+    } finally {
+      await browser.keys("Escape");
+      await restoreFileApplicationMenuProbe();
+    }
+  }).timeout(180_000);
 
   it("APC15: macOS 文件卡「在 Finder 中打开」定位到所在目录，纯网址卡不提供该项", async function () {
     // 文案与定位通道按平台分叉（Finder / 资源管理器 / 文件管理器），本例只覆盖 macOS。
@@ -600,6 +798,32 @@ async function waitForPreviewCards(expectedTitles: readonly string[], timeout = 
   );
 }
 
+/** 按完整标题集合等待卡片收敛；标题取卡片根节点的 data-preview-card-title，避免子串误判。 */
+async function waitForExactPreviewCardTitles(expectedTitles: readonly string[], timeout = 60_000) {
+  const expected = [...expectedTitles].sort();
+  let latest: string[] = [];
+  try {
+    await browser.waitUntil(
+      async () => {
+        latest = (
+          await browser.execute(() =>
+            Array.from(document.querySelectorAll<HTMLElement>("[data-preview-card-title]")).map(
+              (row) => row.getAttribute("data-preview-card-title") ?? "",
+            ),
+          )
+        ).sort();
+        return JSON.stringify(latest) === JSON.stringify(expected);
+      },
+      { timeout },
+    );
+  } catch {
+    // timeoutMsg 在开始等待前就求值，只会带上初始空列表；超时后再拼实际读到的标题。
+    throw new Error(
+      `预览卡片标题没有按预期收敛: expected=${JSON.stringify(expected)} latest=${JSON.stringify(latest)}`,
+    );
+  }
+}
+
 async function expectPreviewCardMissing(title: string) {
   const cards = await readPreviewCards([title]);
   expect(cards.some((card) => card.title === title)).toBe(false);
@@ -635,7 +859,18 @@ async function clickPreviewCardBody(title: string) {
   expect(result.disabled).toBe(false);
 }
 
-async function assertApplicationMenu(
+/**
+ * 菜单已稳定：没有「加载中」文字或占位行，且不在防误点窗口内。
+ * 菜单高度变化后 400ms 内的指针点击会被产品有意吞掉（data-layout-settling），点之前要等它结束。
+ */
+async function isFileMenuSettled(menu: ChainablePromiseElement) {
+  if (/^(Loading|加载中)[….]*$/m.test(await menu.getText())) return false;
+  if (await menu.$("[data-file-application-placeholder]").isExisting()) return false;
+  return (await menu.getAttribute("data-layout-settling")) === null;
+}
+
+/** 候选列表按绑定目标加载完成（直接项与预期一致、不再 Loading）后，返回排好序的候选。 */
+async function waitForApplicationMenuReady(
   menu: ChainablePromiseElement,
   applications: FileApplicationInfo[],
 ) {
@@ -649,14 +884,21 @@ async function assertApplicationMenu(
       const ids = await menu
         .$$("[data-file-application-direct]")
         .map((item) => item.getAttribute("data-file-application-direct"));
-      const text = await menu.getText();
       return (
         JSON.stringify(ids) === JSON.stringify(ordered.slice(0, 3).map((app) => app.id)) &&
-        !/^(Loading|加载中)[….]*$/m.test(text)
+        (await isFileMenuSettled(menu))
       );
     },
     { timeout: 10_000, timeoutMsg: "File applications did not match the bound target" },
   );
+  return ordered;
+}
+
+async function assertApplicationMenu(
+  menu: ChainablePromiseElement,
+  applications: FileApplicationInfo[],
+) {
+  const ordered = await waitForApplicationMenuReady(menu, applications);
   const direct = await menu.$$("[data-file-application-direct]");
   for (let index = 0; index < (await direct.length); index++) {
     const label = await direct[index]!.getText();
@@ -697,7 +939,7 @@ async function assertRevealInFileManager(row: ChainablePromiseElement, targetPat
   await row.$('button[aria-label="Choose app"], button[aria-label="选择打开方式"]').click();
   const menu = await browser.$('[data-slot="dropdown-menu-content"][data-state="open"]');
   await menu.waitForDisplayed();
-  await browser.waitUntil(async () => !/^(Loading|加载中)[….]*$/m.test(await menu.getText()), {
+  await browser.waitUntil(async () => await isFileMenuSettled(menu), {
     timeout: 10_000,
     timeoutMsg: "File applications did not finish loading",
   });
@@ -741,9 +983,12 @@ async function assertRevealInFileManager(row: ChainablePromiseElement, targetPat
   const locatorId =
     process.platform === "darwin" ? "finder" : process.platform === "win32" ? "explorer" : null;
   if (locatorId) {
-    expect(await readFileLocateProbe()).toEqual([
-      { editorId: locatorId, path: targetPath, pathKind: "file" },
-    ]);
+    // 修复原因：Windows 路径大小写不敏感，realpath 返回的目录大小写（Code）可能与应用实际使用的（code）不同；
+    // Windows 上按小写比较路径，其他平台保持精确比较。
+    const fold = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+    expect(
+      (await readFileLocateProbe()).map((call) => ({ ...call, path: fold(call.path) })),
+    ).toEqual([{ editorId: locatorId, path: fold(targetPath), pathKind: "file" }]);
     expect(await readFileManagerRevealProbe()).toEqual([]);
   } else {
     expect(await readFileLocateProbe()).toEqual([]);
@@ -781,8 +1026,16 @@ async function assertFileOpenApps(filename: string, fixture?: FileApplicationInf
   const menu = await browser.$('[data-slot="dropdown-menu-content"][data-state="open"]');
   await menu.waitForDisplayed();
   try {
+    // 修复原因：候选超过 3 个时 assertApplicationMenu 会打开 More 子菜单并按 Escape，Radix 子菜单的
+    // Escape 会关闭整棵菜单，之后 menu.getText() 命中已卸载节点（本机应用多于 CI 时必现）。
+    // 须先等应用列表加载完，再在进入子菜单前读取主菜单文本。
+    await browser.waitUntil(async () => await isFileMenuSettled(menu), {
+      timeout: 10_000,
+      timeoutMsg: "File application menu stayed in loading state",
+    });
+    const menuText = await menu.getText();
     await assertApplicationMenu(menu, expected);
-    expect(await menu.getText()).toMatch(/Copy relative path|复制相对路径/);
+    expect(menuText).toMatch(/Copy relative path|复制相对路径/);
   } finally {
     await browser.keys("Escape");
   }
@@ -1014,12 +1267,28 @@ async function assertPreviewVideoSurvivesResizeAndFullscreen() {
   });
   if (fullscreenResult === "entered") {
     await browser.pause(500);
-    const sameVideoInFullscreen = await browser.execute(() => {
+    // 修复原因：旧断言把"节点未替换"和"仍在全屏"合成一个布尔值。Windows CI runner 运行在无显示设备的
+    // session 0（1024×768），本地 1920×1080 同一步骤节点与全屏均保持；CI 只报 false，无法区分是节点被
+    // 重新挂载还是环境退出了全屏。合同是保持 media 节点：节点必须不变；仍在全屏时全屏元素必须是它。
+    // 断言携带现场，便于再次失败时直接定位。
+    const fullscreenState = await browser.execute(() => {
       const probeWindow = window as Window & { __zcodePreviewVideo?: HTMLVideoElement };
       const video = document.querySelector<HTMLVideoElement>("video[controls][playsinline]");
-      return video === probeWindow.__zcodePreviewVideo && document.fullscreenElement === video;
+      return {
+        sameVideo: video === probeWindow.__zcodePreviewVideo,
+        oldVideoConnected: probeWindow.__zcodePreviewVideo?.isConnected ?? false,
+        fullscreenElement: document.fullscreenElement?.tagName ?? null,
+        fullscreenIsVideo: document.fullscreenElement === video,
+        viewport: [window.innerWidth, window.innerHeight],
+        screen: [screen.width, screen.height],
+      };
     });
-    expect(sameVideoInFullscreen).toBe(true);
+    expect({ sameVideo: fullscreenState.sameVideo, state: fullscreenState }).toMatchObject({
+      sameVideo: true,
+    });
+    if (fullscreenState.fullscreenElement !== null) {
+      expect(fullscreenState).toMatchObject({ fullscreenIsVideo: true });
+    }
     await browser.execute(() => {
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
     });
@@ -1281,6 +1550,11 @@ async function clickOpenMenuItem(slot: OpenMenuSlot, label: RegExp) {
       }, menuSelector),
     { timeout: 5_000, timeoutMsg: `${slot} 打开动画没有结束` },
   );
+  // 关联应用回来时菜单变高，之后 400ms 内的点击会被防误点吞掉；等菜单稳定再点。
+  await browser.waitUntil(() => isFileMenuSettled(browser.$(menuSelector)), {
+    timeout: 10_000,
+    timeoutMsg: `${slot} 菜单没有稳定下来`,
+  });
   // 关联应用列表异步加载，「加载中」占位行会在读取标签后消失；点击前按文字重新定位，不能复用旧序号。
   const items = await browser.$$(`${menuSelector} [role="menuitem"]`);
   for (const item of items) {
@@ -1447,7 +1721,14 @@ async function readBodyLinkMenuOrder(
               .filter((position) => position >= 0);
             return {
               lastApplication: appIndexes.at(-1) ?? -1,
-              loading: items.some((item) => /^(Loading|加载中)[….]*$/.test(text(item))),
+              loading:
+                items.some((item) => /^(Loading|加载中)[….]*$/.test(text(item))) ||
+                Boolean(
+                  document
+                    .querySelector(selector)
+                    ?.querySelector("[data-file-application-placeholder]"),
+                ) ||
+                Boolean(document.querySelector(selector)?.hasAttribute("data-layout-settling")),
               reveal: items.findIndex((item) => label.test(text(item))),
               revealCount: items.filter((item) => label.test(text(item))).length,
               saveAs: items.findIndex((item) => /^(Save as|另存为)/i.test(text(item))),

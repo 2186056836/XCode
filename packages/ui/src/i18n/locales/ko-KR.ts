@@ -1,5 +1,41 @@
 /** Korean translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const koKR: Record<string, string> = {
+  "newTab.unavailable": "현재 환경에서는 지원되지 않습니다",
+  "newTab.open": "열기",
+  "newTab.recent": "최근에 연 웹사이트",
+  "newTab.searchPlaceholder": "파일 검색 또는 URL 입력",
+  "newTab.filesPlaceholder": "파일 검색",
+  "newTab.openWebsite": "웹사이트 열기",
+  "newTab.results": "검색 결과",
+  "newTab.loading": "파일 검색 중…",
+  "newTab.searchError": "파일을 검색할 수 없습니다",
+  "newTab.retry": "다시 시도",
+  "newTab.noResults": "검색 결과 없음",
+  "newTab.noRecent": "최근에 연 웹사이트가 없습니다",
+  "newTab.remove": "최근 기록에서 삭제",
+  "newTab.showMore": "더 보기",
+  "newTab.showLess": "접기",
+  "chat.capsule.todo.running": "진행 중",
+  "chat.capsule.todo.completed": "완료",
+  "chat.capsule.todo.pending": "대기 중",
+  "chat.capsule.files.one": "파일 {count}개 변경",
+  "chat.capsule.files": "파일 {count}개 변경",
+  "chat.capsule.activity.completed": "완료",
+  "chat.capsule.activity.stopped": "중지됨",
+  "chat.capsule.activity.failed": "실패",
+  "chat.capsule.activity.running": "실행 중",
+  "chat.capsule.activity.finished": "종료",
+  "chat.capsule.activity.history": "활동 기록",
+  "chat.capsule.activityLabel": "활동",
+  "chat.capsule.staged": "스테이징됨",
+  "chat.capsule.unstaged": "스테이징되지 않음",
+  "chat.capsule.fileChanged": "변경됨",
+  "chat.capsule.goal.failed": "실패",
+  "chat.capsule.goal.verified": "완료",
+  "chat.capsule.goal.verifying": "검증 중",
+  "chat.capsule.goal.paused": "일시 중지됨",
+  "chat.capsule.goal.notSatisfied": "미달성",
+
   "plugin.discovery.installAndEnable": "설치 후 현재 작업 공간에서 활성화",
   "plugin.discovery.enableInWorkspace": "현재 작업 공간에서 활성화",
   "plugin.discovery.workspaceInstall":
@@ -365,6 +401,9 @@ const koKR: Record<string, string> = {
   "remote.error.hostNotFound.reason": "호스트 이름을 확인하거나 IP 주소를 사용해 보세요.",
   "remote.error.hostKeyChanged.reason":
     "기기 ID가 저장된 기록과 다릅니다. known hosts를 업데이트하기 전에 관리자에게 확인하세요.",
+  "remote.error.sourceServerReleaseDnsFailed": "원격 서비스 다운로드 주소를 확인할 수 없습니다",
+  "remote.error.sourceServerReleaseDnsFailed.reason":
+    "이 기기의 네트워크 또는 ZCode 프록시 설정을 확인하세요.",
   "remote.error.downloadFailed.reason":
     "설치 패키지를 다운로드할 수 없습니다. 연결을 확인하고 다시 시도하세요.",
   "remote.error.uploadFailed.reason":
@@ -867,7 +906,7 @@ const koKR: Record<string, string> = {
   "conversationShare.error.invalidSelection":
     "선택한 대화가 변경되었습니다. 공유 패널을 다시 열고 다시 선택하세요.",
   "conversationShare.error.invalidConversation":
-    "선택한 대화를 게시할 수 없습니다. 구체적인 문제를 확인하고 다시 시도하세요.",
+    "선택한 대화를 게시할 수 없습니다. 최근 선택한 턴을 선택 해제하고 다시 시도하세요. 계속 실패하면 오류 세부 정보에서 요청 ID를 복사해 신고하세요.",
   "conversationShare.error.runningTurn":
     "선택한 턴이 아직 실행 중입니다. 선택을 해제하고 완료될 때까지 기다린 후 공유하세요.",
   "conversationShare.error.streamingRow":
@@ -978,8 +1017,11 @@ const koKR: Record<string, string> = {
   "conversationShare.issue.deselectTurn": "이 턴 선택 해제",
   "conversationShare.issue.retryPreflight": "다시 확인",
   "conversationShare.issue.more": "표시되지 않은 문제 {count}개가 더 있습니다.",
-  "conversationShare.warning.summary":
-    "공유되었습니다. 파일 {count}개를 건너뛰어 링크에 포함되지 않았습니다.",
+  "conversationShare.warning.banner": "일부 내용이 공유에 완전히 포함되지 않았습니다",
+  "conversationShare.warning.details": "자세히 보기",
+  "conversationShare.warning.popoverTitle": "완전히 포함되지 않은 내용",
+  "conversationShare.warning.groupFiles": "업로드되지 않은 파일",
+  "conversationShare.warning.groupDegraded": "간략하게 표시됨",
   "conversationShare.warning.artifactSkipped":
     "{turnOrdinal}번째 턴: {artifactDisplayName}을(를) 읽을 수 없어 건너뛰었습니다. 공유해야 하는 파일이라면 파일을 다시 생성하고 다시 공유하세요.",
   "conversationShare.warning.inputAttachmentSkipped":
@@ -990,6 +1032,10 @@ const koKR: Record<string, string> = {
     "{turnOrdinal}번째 턴: {artifactDisplayName}({artifactType})은(는) 지원되지 않아 건너뛰었습니다. 지원 유형: {allowedFormats}.",
   "conversationShare.warning.artifactChangedSkipped":
     "{turnOrdinal}번째 턴: {artifactDisplayName}이(가) 공유 전에 변경되어 건너뛰었습니다.",
+  "conversationShare.warning.toolPresentationUnavailable":
+    "{turnOrdinal}번째 턴: 도구 결과 {actual}개(파일 diff, 터미널 출력 등)는 공유 페이지에 텍스트로만 표시됩니다.",
+  "conversationShare.warning.toolPresentationLimit":
+    "도구 결과 {actual}개가 공유 표시 한도(콘텐츠 블록 {limit}개)를 넘어 공유 페이지에 텍스트로만 표시됩니다.",
   "conversationShare.partial.panelLabel": "공유할 대화 선택",
   "conversationShare.partial.empty": "공유할 완료된 대화가 없습니다",
   "conversationShare.preflight.reviewIssues": "공유 문제 검토",
@@ -1000,8 +1046,6 @@ const koKR: Record<string, string> = {
     "이 공유를 확인할 수 없습니다. 아래 안내를 따르세요.",
   "conversationShare.partial.preflightBlocked":
     "일부 콘텐츠를 공유할 수 없습니다. 먼저 아래 문제를 해결하세요.",
-  "conversationShare.partial.preflightSkipped":
-    "파일 {count}개가 공유에 포함되지 않습니다. 계속하면 건너뜁니다.",
   "conversationShare.partial.preflightDeferred":
     "일부 파일은 아직 확인할 수 없습니다. 게시할 때 다시 검증합니다.",
   "conversationShare.publish.failedTitle": "공유 게시 실패",
@@ -1752,6 +1796,7 @@ const koKR: Record<string, string> = {
   "sidePane.workflowActor": "워크플로 하위 에이전트",
   "sidePane.workflowScript": "스크립트 단계",
   "sidePane.workflowArtifact": "산출물",
+  "sidePane.attachmentPreview": "첨부 파일",
   "subagentDirectory.title": "하위 에이전트",
   "subagentDirectory.running": "실행 중",
   "subagentDirectory.runningEmpty": "실행 중인 하위 에이전트가 없습니다",
@@ -1761,13 +1806,11 @@ const koKR: Record<string, string> = {
   "subagentDirectory.status.running": "실행 중",
   "subagentDirectory.status.waiting": "대기 중",
   "subagentDirectory.status.blocked": "차단됨",
+  "subagentDirectory.status.parked": "백그라운드 작업 대기 중",
   "subagentDirectory.status.success": "완료됨",
   "subagentDirectory.status.failed": "실패",
   "subagentDirectory.status.cancelled": "취소됨",
   "subagentDirectory.status.lost": "유실됨",
-  "chat.statusPanel.endedAgents": "종료됨",
-  "chat.statusPanel.endedWorkflows": "종료된 워크플로",
-  "chat.statusPanel.workflowsLive": "{count}개 실행 중",
   "workflowDirectory.title": "워크플로 실행",
   "workflowDirectory.running": "실행 중",
   "workflowDirectory.runningEmpty": "실행 중인 워크플로가 없습니다",
@@ -1790,6 +1833,7 @@ const koKR: Record<string, string> = {
   "chat.selections.commentAdd": "댓글 추가",
   "chat.selections.commentDeleted": "주석을 삭제했습니다",
   "chat.selections.commentUndo": "실행 취소",
+  "chat.selections.sentTitle": "메시지와 함께 전송됨",
   "chat.selections.listHeader": "다음 메시지에 주석 {count}개가 함께 전송됩니다",
   "chat.selections.listHint": "번호는 본문과 대응",
   "chat.selections.removeAll": "모든 주석 제거",
@@ -1801,7 +1845,6 @@ const koKR: Record<string, string> = {
   "chat.selections.type.reasoning": "추론",
   "chat.selections.type.tool": "도구 결과",
   "chat.selections.limit.single": "주석 하나에 인용할 수 있는 원문은 최대 8,000자입니다.",
-  "chat.selections.limit.count": "주석은 최대 8개까지 추가할 수 있습니다.",
   "chat.selections.limit.total": "주석 원문은 합계 최대 16,000자까지 인용할 수 있습니다.",
   "sidePane.launcher.selection-side-conversation": "사이드 패널에서 대화를 이어 갑니다.",
   "sidePane.launcher.sites": "사이트, 배포, 사용량을 확인합니다.",
@@ -1818,6 +1861,8 @@ const koKR: Record<string, string> = {
   "sidePane.openFileEmpty": "파일을 찾을 수 없습니다.",
   "sidePane.openFile.category": "파일",
   "sidePane.openFile.emptyQuery": "입력하여 파일 검색",
+  "sidePane.agentReview": "에이전트 변경 사항",
+  "sidePane.repositoryReview": "Git 변경 사항",
   "sidePane.review": "리뷰",
   "pluginUi.loading": "플러그인 UI 로드 중...",
   "pluginUi.loadFailed": "플러그인 UI를 불러오지 못했습니다.",
@@ -2030,6 +2075,29 @@ const koKR: Record<string, string> = {
   "git.loading.description": "현재 워크스페이스의 Git 상태와 변경된 파일을 읽는 중입니다.",
   "git.error.title": "Git 변경 사항을 불러올 수 없습니다",
   "git.error.description": "Git에서 오류를 반환했습니다: {message}",
+  "git.branchComparison.truncated": "변경된 파일이 너무 많아 {shown}개 파일만 표시합니다.",
+  "git.branchComparison.truncatedHelp.title": "일부 파일만 표시되는 이유",
+  "git.branchComparison.truncatedHelp.body":
+    "현재 브랜치와 업스트림 사이에 변경된 파일이 너무 많습니다. 패널 응답성을 유지하기 위해 Git 출력이 {limit}를 넘으면 더 읽지 않으므로 나머지 파일은 표시되지 않습니다.",
+  "git.branchComparison.truncatedHelp.hint":
+    "업스트림 브랜치가 잘못되었다면 추적 브랜치를 변경한 후 새로고침하세요. 터미널에서 git diff --stat을 실행해 모든 변경을 볼 수도 있습니다.",
+  "git.branchComparison.help.shownLabel": "표시됨",
+  "git.branchComparison.help.shownOfTotal": "{shown} / {total}개 파일",
+  "git.branchComparison.help.shownOnly": "{shown}개 파일",
+  "git.branchComparison.help.compareLabel": "비교",
+  "git.branchComparison.noCommonHistory.title": "업스트림 브랜치와 비교할 수 없음",
+  "git.branchComparison.noCommonHistory.description":
+    "현재 브랜치와 {upstream} 사이에 공통 커밋 기록이 없습니다.",
+  "git.branchComparison.noCommonHistory.helpTitle": "비교할 수 없는 이유",
+  "git.branchComparison.noCommonHistory.helpBody":
+    '"브랜치의 모든 변경"은 현재 브랜치와 업스트림의 공통 커밋이 필요합니다. {branch}가 추적하는 {upstream}은 {branch}와 공통 기록이 없습니다. 흔한 원인:',
+  "git.branchComparison.noCommonHistory.reasonWrongUpstream": "잘못된 업스트림을 추적하고 있음",
+  "git.branchComparison.noCommonHistory.reasonForcePush": "업스트림이 force push로 다른 기록이 됨",
+  "git.branchComparison.noCommonHistory.reasonShallow": "얕은 클론(--depth)에 공통 커밋이 없음",
+  "git.branchComparison.noCommonHistory.helpHint":
+    "추적 브랜치를 변경한 후 새로고침하세요. 스테이징되지 않은 변경과 스테이징된 변경에는 영향이 없습니다.",
+  "git.help.open": "자세히 보기",
+  "git.branchComparison.truncatedShort": "차이가 너무 큼",
   "git.empty.gitUnavailableTitle": "이 환경에서는 Git을 사용할 수 없습니다",
   "git.empty.gitUnavailableDescription":
     "먼저 Git을 설치하거나, 현재 런타임 환경에서 git 명령을 실행할 수 있는지 확인하세요.",
@@ -2249,6 +2317,10 @@ const koKR: Record<string, string> = {
   "codeViewer.empty": "파일이 비어 있습니다",
   "codeViewer.fileTooLarge":
     "이 파일은 미리 보기 한도인 256 KB를 초과합니다. 전체 내용을 보려면 다른 편집기에서 여세요.",
+  "codeViewer.partialPreview": "앞부분 512 KB만 표시",
+  "codeViewer.partialPreviewHint":
+    "파일이 커서 앞부분 512 KB만 표시합니다. 전체 내용은 '열기'로 확인하세요.",
+  "codeViewer.partialPreviewBanner": "파일이 미리보기 한도를 초과했습니다. 다른 도구로 여세요.",
   "codeViewer.viewCode": "코드 보기",
   "codeViewer.viewDiff": "Diff 보기",
   "codeViewer.openSourcePreview": "소스 미리 보기",
@@ -2324,6 +2396,7 @@ const koKR: Record<string, string> = {
   "appHeader.openInFileManagerFailed": "시스템 파일 관리자에서 열 수 없습니다",
   "appHeader.openInEditor": "{editor}에서 열기",
   "appHeader.selectOpenApp": "앱 선택",
+  "appHeader.editorName.explorer": "파일 탐색기",
   "appHeader.copyPath": "경로 복사",
   "fileActions.saved": "저장됨",
   "fileActions.downloadStarted": "다운로드가 시작되었습니다",
@@ -2383,7 +2456,7 @@ const koKR: Record<string, string> = {
   "titleBar.menu.help.exportLogs": "로그 내보내기",
   "titleBar.menu.help.toggleDevTools": "개발자 도구 전환",
   "titleBar.menu.help.resourceManager": "리소스 관리자",
-  "titleBar.menu.help.toggleXCodeStdioTap": "에이전트 stdio 트래픽 캡처",
+  "titleBar.menu.help.toggleZCodeStdioTap": "에이전트 stdio 트래픽 캡처",
   "titleBar.menu.help.clearAllData": "모든 데이터 지우기",
   // Directory browser
   "directoryBrowser.errorUnavailable":
@@ -2422,6 +2495,12 @@ const koKR: Record<string, string> = {
   "updateDialog.downloadingAction": "다운로드 중",
   "updateDialog.downloadProgress": "다운로드 진행률",
   "updateDialog.restartToUpdate": "다시 시작하여 업데이트",
+  "updateDialog.verifyingInstaller": "설치 프로그램을 확인하는 중…",
+  "updateDialog.installerVerificationUnavailable": "지금은 설치 프로그램을 확인할 수 없습니다.",
+  "updateDialog.installerSignatureInvalid":
+    "설치 프로그램의 디지털 서명이 유효하지 않아 설치를 차단했습니다.",
+  "updateDialog.retryVerification": "확인 다시 시도",
+  "updateDialog.keepCurrentVersion": "현재 버전 유지",
   "updateDialog.skipVersion": "이 버전 건너뛰기",
   "updateDialog.later": "나중에",
   "update.toast.upToDate": "최신 버전(v{version})을 사용 중입니다",
@@ -2455,6 +2534,9 @@ const koKR: Record<string, string> = {
     "페이지 오류를 포착했으므로 앱이 빈 화면으로 전환될 필요는 없습니다. 먼저 다시 시도하고, 문제가 계속되면 앱을 새로고침하세요.",
   "appError.retry": "다시 시도",
   "appError.reload": "앱 다시 로드",
+  "appError.restart": "앱 다시 시작",
+  "appError.restartHint":
+    "다시 시작하면 모든 앱 창이 닫히며 저장하지 않은 내용이 손실될 수 있습니다.",
   "appError.hint": "조사에 도움이 되도록 진단 정보가 기록되었습니다.",
   "appError.details": "컴포넌트 스택 보기",
   "appError.unknown": "알 수 없는 오류",
@@ -3326,7 +3408,7 @@ const koKR: Record<string, string> = {
   "chat.previewCards.video": "동영상",
   "chat.previewCards.audio": "오디오",
   "chat.previewCards.openExternal": "브라우저에서 열기",
-  "chat.message.link.openInXCode": "XCode에서 열기",
+  "chat.message.link.openInZCode": "ZCode에서 열기",
   "chat.previewCards.previewInSidePane": "미리 보기",
   "chat.previewCards.openDefaultApp": "기본 앱으로 열기",
   "chat.previewCards.openWith": "연결 프로그램",
@@ -3426,6 +3508,7 @@ const koKR: Record<string, string> = {
   "settings.shortcuts.command.switchTheme": "라이트/다크 테마 전환",
   "settings.shortcuts.command.toggleSidePane": "사이드 패널 전환",
   "settings.shortcuts.command.toggleSidePaneFullView": "전체 보기 전환/종료",
+  "settings.shortcuts.command.toggleVoiceInput": "음성 입력 시작/종료",
   "settings.shortcuts.command.toggleTerminal": "터미널 전환",
   "settings.shortcuts.command.previousConversation": "이전 작업",
   "settings.shortcuts.command.nextConversation": "다음 작업",
@@ -3480,6 +3563,19 @@ const koKR: Record<string, string> = {
   "settings.nativeSearchEnhancements": "향상된 Find 및 Grep",
   "settings.nativeSearchEnhancementsDescription":
     "새 세션과 앱 재시작 후 복원된 세션에서 향상된 Find 및 Grep을 사용합니다. 활성 세션은 현재 설정을 유지하며, Windows에서는 Find가 변경되지 않습니다.",
+  "settings.totalTokensReminder": "토큰 예산 알림",
+  "settings.totalTokensReminderDescription":
+    "새 세션과 앱 재시작 후 복원된 세션에서 고정 토큰 예산과 턴마다 남은 양을 모델에 알립니다. 알림일 뿐 실제 사용량을 제한하지 않습니다. 활성 세션은 현재 설정을 유지합니다.",
+  "settings.agentAlwaysBackground": "하위 에이전트를 항상 백그라운드에서 실행",
+  "settings.agentAlwaysBackgroundDescription":
+    "하위 에이전트는 항상 백그라운드에서 시작하며 결과는 이후 턴에 전달됩니다. 실행 중에도 다른 작업을 계속할 수 있습니다. 끄면 모델이 선택하며, 요청하지 않는 한 포그라운드에서 실행됩니다. 새 세션과 앱 재시작 후 복원된 세션에 적용되며, 활성 세션은 현재 설정을 유지합니다.",
+  "settings.replyLanguage": "응답 언어",
+  "settings.replyLanguageDescription":
+    "에이전트가 이 언어로 응답합니다. 비워 두면 대화 언어를 따릅니다.",
+  "settings.replyLanguagePlaceholder": "예: 한국어, English, 日本語",
+  "settings.replyLanguageSaveError": "응답 언어를 저장할 수 없습니다",
+  "settings.replyLanguageLocalOnly":
+    "응답 언어는 로컬 데스크톱에서만 설정할 수 있습니다. 데스크톱 앱에서 설정 → 동작 및 도구를 여세요.",
   "settings.memory": "메모리",
   "settings.personalization.title": "개인 설정",
   "settings.personalization.description":
@@ -3809,6 +3905,29 @@ const koKR: Record<string, string> = {
     "인증서 설정이 저장되었습니다. 앱을 다시 시작해야 적용됩니다.",
   "settings.browser.data.section": "브라우저 데이터",
   "settings.browser.desktopOnly": "브라우저 데이터는 XCode 데스크톱 앱에서만 관리할 수 있습니다.",
+  "settings.browser.otherBrowser.defaultBrowser": "기본 브라우저",
+  "settings.browser.otherBrowser.defaultBrowserDescription":
+    "내장 브라우저 또는 Google Chrome 같은 외부 브라우저를 선택합니다.",
+  "settings.browser.otherBrowser.option.iab": "내장 브라우저",
+  "settings.browser.otherBrowser.option.chrome": "Google Chrome",
+  "settings.browser.otherBrowser.option.edge": "Microsoft Edge",
+  "settings.browser.otherBrowser.saveError": "기본 브라우저 설정을 저장할 수 없습니다.",
+  "settings.browser.otherBrowser.control.chrome": "내 Google Chrome 제어",
+  "settings.browser.otherBrowser.control.edge": "내 Microsoft Edge 제어",
+  "settings.browser.otherBrowser.connected": "연결됨",
+  "settings.browser.otherBrowser.notInstalled":
+    "확장 프로그램을 찾을 수 없습니다. {browser}에 ZCode Browser Bridge 확장 프로그램을 설치하세요.",
+  "settings.browser.otherBrowser.steps.chrome":
+    '설치 방법: 브라우저에서 {url}를 열고 오른쪽 위의 "개발자 모드"를 켠 다음, 왼쪽 위에 나타나는 "압축해제된 확장 프로그램 로드"를 클릭하고 아래 폴더를 선택하세요.',
+  "settings.browser.otherBrowser.steps.edge":
+    '설치 방법: 브라우저에서 {url}를 열고 왼쪽 사이드바 아래쪽의 "개발자 모드"를 켭니다. 그런 다음 페이지 위쪽 "개발자 옵션"의 "압축 풀린 파일 로드"를 클릭하고 아래 폴더를 선택하세요.',
+  "settings.browser.otherBrowser.extensionsPageCopied": "복사했습니다. 브라우저에 붙여넣어 여세요.",
+  "settings.browser.otherBrowser.extensionsPageFailed":
+    "확장 프로그램 페이지를 열 수 없습니다. 브라우저 주소 표시줄에 {url}을(를) 입력하세요.",
+  "settings.browser.otherBrowser.openFolder": "확장 프로그램 폴더 열기",
+  "settings.browser.otherBrowser.openFailed": "확장 프로그램 폴더를 열 수 없습니다.",
+  "settings.browser.otherBrowser.unavailable":
+    "연결 포트가 사용 중입니다. 추가로 실행 중인 ZCode를 닫고 ZCode를 다시 시작하세요.",
   "settings.browser.import.title": "Chrome 로그인 상태 가져오기",
   "settings.browser.import.description":
     "Chrome 로그인 상태를 내장 브라우저로 한 번 가져와, AI가 이미 로그인된 사이트를 열고 더 원활하게 작업할 수 있게 합니다.",
@@ -4026,6 +4145,10 @@ const koKR: Record<string, string> = {
   "settings.mcp.form.createDescription": "새 MCP 구성을 입력한 다음 저장하면 목록으로 돌아갑니다.",
   "settings.mcp.form.editDescription": "현재 MCP 구성을 수정한 다음 저장하면 목록으로 돌아갑니다.",
   "settings.mcp.form.jsonParseError": "JSON 구문 분석 실패",
+  "settings.mcp.form.jsonMultipleServers":
+    "JSON 모드에서는 한 번에 MCP 서버 하나만 편집할 수 있습니다",
+  "settings.mcp.form.jsonInvalidServerConfig": "JSON 내용이 유효한 MCP 서버 구성 객체가 아닙니다",
+  "settings.mcp.form.jsonMissingServerName": "JSON 모드에서는 서버 이름이 필요합니다",
   "settings.mcp.form.envOptional": "환경 변수(선택 사항)",
   "settings.mcp.form.headersOptional": "Headers(선택 사항)",
   "settings.mcp.form.mode.form": "양식",
@@ -4040,6 +4163,8 @@ const koKR: Record<string, string> = {
   "settings.mcp.form.protocolVersion.auto": "자동(권장)",
   "settings.mcp.form.protocolVersion.legacy": "레거시 호환",
   "settings.mcp.form.protocolVersion.modern": "v2",
+  "settings.mcp.form.shareProcess": "같은 프로젝트의 세션 간 프로세스 공유",
+  "settings.mcp.form.shareProcessHint": "상태를 가진 서버는 세션 간에 상태를 공유할 수 있습니다",
   "settings.mcp.form.type.stdio": "stdio(로컬 명령)",
   "settings.mcp.form.type.sse": "SSE(Server-Sent Events)",
   "settings.mcp.form.command": "명령",
@@ -4154,7 +4279,10 @@ const koKR: Record<string, string> = {
   "settings.modelProvider.apiFormat.short.anthropicMessages": "Anthropic",
   "settings.modelProvider.apiFormat.title.chatCompletions": "Chat completions",
   "settings.modelProvider.apiFormat.title.responses": "Responses",
+  "settings.modelProvider.apiFormat.title.googleInteractions": "Google Interactions",
+  "settings.modelProvider.apiFormat.title.googleGenerateContent": "Google generateContent",
   "settings.modelProvider.apiFormat.title.anthropicMessages": "Anthropic messages",
+  "settings.modelProvider.apiFormat.title.mmsp": "MMSP",
   "settings.modelProvider.anthropicEndpoint": "Anthropic 엔드포인트",
   "settings.modelProvider.anthropicEndpointPlaceholder": "예: https://api.anthropic.com",
   "settings.modelProvider.openaiEndpoint": "OpenAI 엔드포인트",
@@ -4164,6 +4292,22 @@ const koKR: Record<string, string> = {
     "예: https://generativelanguage.googleapis.com",
   "settings.modelProvider.endpointNoMatch": "일치하는 엔드포인트가 없습니다",
   "settings.modelProvider.apiKey": "API Key",
+  "settings.modelProvider.apiKeyPool.title": "API key pool",
+  "settings.modelProvider.apiKeyPool.description": "With multiple keys, each model request picks one by strategy; the API key above is the default key, joins rotation when not in the pool, and is used for fetching models and connectivity tests.",
+  "settings.modelProvider.apiKeyPool.add": "Add key",
+  "settings.modelProvider.apiKeyPool.empty": "Not enabled. Add keys to start rotating.",
+  "settings.modelProvider.apiKeyPool.labelPlaceholder": "Label",
+  "settings.modelProvider.apiKeyPool.keyPlaceholder": "API key",
+  "settings.modelProvider.apiKeyPool.delete": "Delete",
+  "settings.modelProvider.apiKeyPool.moveUp": "Move up",
+  "settings.modelProvider.apiKeyPool.moveDown": "Move down",
+  "settings.modelProvider.apiKeyPool.showKey": "Show key",
+  "settings.modelProvider.apiKeyPool.hideKey": "Hide key",
+  "settings.modelProvider.apiKeyPool.strategy": "Rotation strategy",
+  "settings.modelProvider.apiKeyPool.roundRobin": "Round-robin",
+  "settings.modelProvider.apiKeyPool.fillFirst": "Fill first",
+  "settings.modelProvider.apiKeyPool.sticky": "Sticky uses",
+  "settings.modelProvider.apiKeyPool.emptyKeyHint": "Add at least one valid key to enable rotation.",
   "settings.modelProvider.apiKeyPlaceholder": "API Key 입력",
   "settings.modelProvider.apiKeyDisabledHint": "이 공급자를 사용하려면 API Key를 설정하세요.",
   "settings.modelProvider.getApiKey": "API Key 받기",
@@ -5301,6 +5445,10 @@ const koKR: Record<string, string> = {
     "이 모델이 지원하는 추론 강도를 선택하세요",
   "settings.subagents.reasoningUnavailable": "추론 강도를 사용할 수 없음",
   "settings.subagents.model.inherit": "상속",
+  "settings.subagents.model.defaultBuiltIn": "기본값",
+  "settings.subagents.model.defaultBuiltIn.tooltip":
+    "세션이 코딩 플랜의 GLM-5.4 / GLM-5.3이면 GLM-5.3-Flash, 그 외에는 메인 모델을 따름",
+  "settings.subagents.model.followMain": "메인 모델 따르기",
   "settings.subagents.model.defaultMain": "기본값 상속",
   "settings.subagents.model.select": "모델 선택",
   "settings.subagents.model.main": "메인 모델",
@@ -5387,6 +5535,8 @@ const koKR: Record<string, string> = {
     "현재 프로젝트의 사용 가능한 세션에서 이 플러그인을 여세요.",
   "settings.plugins.store.ui.unavailable":
     "이 프로젝트에서 사용할 수 있는 플러그인 UI가 없습니다. 플러그인이 사용 중인지 확인하세요.",
+  "settings.plugins.store.ui.disabledInWorkspace":
+    "이 플러그인은 현재 프로젝트에서 사용 중지되어 있습니다. 플러그인 관리에서 현재 프로젝트에 사용 설정한 후 여세요.",
   "settings.plugins.store.ui.chooseSurface": "플러그인 인터페이스 선택",
   "settings.plugins.store.ui.preview": "미리 보기 확대",
   "settings.plugins.store.ui.capability": "사이드 패널에서 열리는 대화형 인터페이스를 제공합니다.",
@@ -5502,6 +5652,14 @@ const koKR: Record<string, string> = {
   "settings.plugins.updateAll.aborted":
     "플러그인 범위가 변경되어 모두 업데이트가 중지되었습니다. 플러그인 {count}개를 업데이트했습니다",
   "settings.plugins.list.updateAvailable": "업데이트",
+  "settings.plugins.workspaceTrust.pending": "신뢰 대기",
+  "settings.plugins.workspaceTrust.pendingHint":
+    "이 플러그인은 프로젝트 설정에서 왔으며 신뢰하기 전에는 로드되지 않습니다. 신뢰하면 새 세션에서 훅, MCP, 스킬, 명령, 에이전트가 실행됩니다.",
+  "settings.plugins.workspaceTrust.trust": "신뢰",
+  "settings.plugins.workspaceTrust.trusted": "{plugin}을(를) 신뢰했습니다. 새 세션에서 적용됩니다.",
+  "settings.plugins.workspaceTrust.changed":
+    "{plugin}의 선언이 변경되었습니다. 확인한 후 다시 신뢰하세요.",
+  "settings.plugins.workspaceTrust.failed": "{plugin}을(를) 신뢰할 수 없습니다",
   "settings.plugins.list.versionChanged": "변경됨",
   "settings.plugins.restore": "복원",
   "settings.plugins.restorableBuiltins.title": "기본 제공 플러그인 복원",
@@ -5691,7 +5849,12 @@ const koKR: Record<string, string> = {
   "settings.hooks.review.trust": "신뢰",
   "settings.hooks.review.notice":
     "훅은 샌드박스 밖에서 실행될 수 있으므로 최근에 설치되거나 수정된 훅을 검토해 주세요",
+  "settings.hooks.review.worktreeNotice":
+    "신뢰는 소스 저장소 {path} 및 해당 worktree에 함께 적용됩니다",
   "settings.hooks.review.unavailable": "이 연결에서는 이 훅을 신뢰할 수 없습니다.",
+  "settings.hooks.review.scriptUnavailable": "스크립트가 없거나 읽을 수 없음",
+  "settings.hooks.review.scriptUnbound":
+    "신뢰는 이 명령에만 적용되며 호출하는 스크립트는 확인하지 않습니다. 스크립트가 바뀌어도 다시 신뢰하라는 요청이 없습니다. 내용을 연결하려면 작업 공간 스크립트를 상대 경로로 직접 호출하세요(Windows에서는 process 형식 사용).",
   "settings.hooks.review.reason.review_superseded": "검토가 업데이트되었습니다. 다시 확인하세요",
   "settings.hooks.review.reason.snapshot_mismatch": "훅 구성이 변경되었습니다. 검토가 필요합니다",
   "settings.hooks.review.reason.bundle_changed": "훅 구성이 변경되었습니다. 검토가 필요합니다",
@@ -5987,7 +6150,7 @@ const koKR: Record<string, string> = {
   "chat.message.forking": "포크 중...",
   "chat.message.fork.unavailable": "작업이 끝난 후 포크",
   "chat.message.fork.unsupported": "현재 에이전트는 아직 포크를 지원하지 않습니다",
-  "chat.message.fork.failed": "세션을 포크할 수 없습니다: {error}",
+  "chat.message.fork.failed": "세션을 포크할 수 없습니다. 잠시 후 다시 시도하세요.",
   "chat.message.fork.derivedFrom": "대화에서 포크됨",
   "chat.message.fork.derivedFromMissing": "이전 대화에서 포크됨(추적 정보 손실)",
   "chat.message.fork.parentMissing": "원본 대화가 더 이상 존재하지 않습니다",
@@ -6183,59 +6346,22 @@ const koKR: Record<string, string> = {
   "chat.target.status.paused": "일시 중지됨",
   "chat.target.status.budget_limited": "예산 제한됨",
   "chat.target.status.complete": "완료",
-  "chat.target.pause": "목표 일시 중지",
-  "chat.target.resume": "목표 재개",
+  "chat.target.elapsed": "경과 {duration}",
+  "chat.target.pause": "일시 중지",
+  "chat.target.resume": "재개",
   "chat.target.clear": "목표 지우기",
-  "chat.summaryPanel.title": "상태",
   "chat.summaryPanel.duration.hours": "시간",
   "chat.summaryPanel.duration.minutes": "분",
   "chat.summaryPanel.duration.seconds": "초",
-  "chat.summaryPanel.showMini": "캡슐로 접기",
-  "chat.summaryPanel.showPanel": "상태 펼치기",
-  "chat.summaryPanel.displayMode": "상태 패널 표시 모드",
-  "chat.summaryPanel.displayModeAuto": "자동 펼치기",
-  "chat.summaryPanel.displayModeExpanded": "항상 펼치기",
-  "chat.summaryPanel.displayModeCollapsed": "항상 접기",
-  "chat.summaryPanel.runningBackgroundTasks": "실행 중인 백그라운드 작업",
-  "chat.summaryPanel.runningBackgroundTasksMiniValue": "백그라운드 {count}개",
-  "chat.summaryPanel.runningBackgroundTasksMiniValuePlural": "백그라운드 {count}개",
   "chat.summaryPanel.stopRunningBackgroundTask": "실행 중인 백그라운드 작업 중지",
   "chat.summaryPanel.stopRunningSubagent": "실행 중인 하위 에이전트 중지",
   "chat.summaryPanel.stopSubagentFailed": "하위 에이전트를 중지하지 못했습니다. 다시 시도하세요.",
   "chat.summaryPanel.openRunningSubagentSession": "하위 에이전트 세션 열기",
-  "chat.composer.backgroundWorks.tooltipTerminal": "실행 중인 터미널 열기",
-  "chat.composer.backgroundWorks.tooltipAgent": "실행 중인 에이전트 열기",
-  "chat.composer.backgroundWorks.tooltipWorkflow": "실행 중인 워크플로 열기",
-  "chat.composer.backgroundWorks.tooltipWorkflowDetails": "워크플로 상세 열기",
-  "chat.composer.backgroundWorks.tooltipMixed": "실행 중인 터미널 및 에이전트 열기",
-  "chat.composer.backgroundWorks.ariaLabel":
-    "실행 중인 백그라운드 작업 열기: Bash {bashCount}개, 워크플로 {workflowCount}개, 하위 에이전트 {subagentCount}개, 총 {count}개",
   "chat.summaryPanel.goalIterationValue": "반복 {count}회차",
-  "chat.summaryPanel.todoGoalIterationGroup": "반복 {count}회차",
-  "chat.summaryPanel.todoSessionGroup": "세션",
-  "chat.statusPanel.environment": "Git 도구",
-  "chat.statusPanel.changes": "변경 사항",
-  "chat.statusPanel.branch": "브랜치",
-  "chat.statusPanel.commitPush": "커밋 / 푸시",
-  "chat.statusPanel.clean": "변경 없음",
-  "chat.statusPanel.goal": "목표",
-  "chat.statusPanel.sessionPlans": "계획",
-  "chat.statusPanel.planFallback": "계획",
-  "chat.statusPanel.openPlan": "계획 열기: {title}",
-  "chat.statusPanel.todo": "진행 상황",
-  "chat.statusPanel.todoCompletedExpanded": "완료된 {count}개 숨기기",
-  "chat.statusPanel.todoCompletedFold": "{count}개 완료됨",
-  "chat.statusPanel.todoEarlierFold": "이전 {count}개",
-  "chat.statusPanel.todoLaterFold": "이후 {count}개",
-  "chat.statusPanel.todoWaitingExpanded": "대기 중인 {count}개 숨기기",
-  "chat.statusPanel.todoWaitingFold": "{count}개 대기 중",
-  "chat.statusPanel.terminals": "터미널",
-  "chat.statusPanel.agents": "에이전트",
-  "chat.statusPanel.workflows": "워크플로",
-  "chat.statusPanel.runningStatusValue": "백그라운드 {count}개",
-  "chat.statusPanel.runningStatusValuePlural": "백그라운드 {count}개",
-  "chat.statusPanel.runningAgentsValue": "{count}개 실행 중",
-  "chat.statusPanel.runningAgentsValuePlural": "{count}개 실행 중",
+  "chat.changeSummary.latest": "최근 파일 변경",
+  "chat.changeSummary.retry": "변경을 불러오지 못했습니다. 재시도",
+  "chat.changeSummary.separateEdits": "개별 변경",
+  "chat.statusPanel.viewAllChanges": "모든 변경 사항 보기",
   "chat.statusPanel.runningStop": "중지",
   "chat.toolbar.connection.switchFailed":
     "연결을 전환할 수 없습니다. 다시 시도하려면 다시 선택하세요.",
@@ -6263,8 +6389,12 @@ const koKR: Record<string, string> = {
     "작업이 실행 중입니다. 모델 공급자를 전환하기 전에 작업을 완료하세요.",
   "chat.toolbar.modelSwitch.lockedByRunningTask.short": "사용 중",
   "chat.goal.runningBlocked": "현재 작업이 끝난 후 목표를 설정하세요.",
+  "chat.goal.emptyObjective": "/goal 뒤에 목표를 입력하세요.",
+  "chat.goal.unsupportedCommand":
+    "여기서는 이 목표 명령을 지원하지 않습니다. /goal <목표> 또는 /goal resume을 사용하세요.",
   "chat.goal.planModeBlocked":
     "계획 모드에서는 목표를 사용할 수 없습니다. 계속하려면 모드를 전환하세요.",
+  "chat.slash.app.plan.label": "계획 모드",
   "chat.slash.app.plan.description": "계획 모드 사용",
   "chat.compact.runningBlocked": "현재 작업이 끝난 후 컨텍스트를 압축하세요.",
   "chat.compact.queued": "압축이 대기열에 추가되어 순서대로 실행됩니다.",
@@ -7195,6 +7325,14 @@ const koKR: Record<string, string> = {
   "chat.attachments.maxFiles": "첨부 파일은 최대 {count}개까지 추가할 수 있습니다",
   "chat.attachments.maxFileSize": "첨부 파일은 {sizeMb}MB 이하여야 합니다",
   "chat.attachments.readFailed": "첨부 파일을 읽지 못했습니다: {message}",
+  "chat.attachments.unreadable.missingContent":
+    "첨부 파일 {filename}에 읽을 수 있는 내용이 없습니다. 다시 추가해 주세요.",
+  "chat.attachments.unreadable.malformedData":
+    "첨부 파일 {filename}의 데이터 형식이 올바르지 않습니다. 다시 추가해 주세요.",
+  "chat.attachments.unreadable.readFailed":
+    "첨부 파일 {filename}을(를) 읽지 못했습니다. 다시 추가해 주세요.",
+  "chat.attachments.clipboardText.unsupported":
+    "이 플랫폼에서는 붙여 넣은 텍스트를 첨부 파일로 만들 수 없습니다",
   "chat.attachments.missingInlineImageContent":
     "이미지 첨부 파일 {filename}의 파일 내용이 없습니다. 다시 추가하세요.",
   "chat.attachments.missingInlinePdfContent":
@@ -7214,6 +7352,8 @@ const koKR: Record<string, string> = {
   "chat.attachments.preview.openText": "텍스트 첨부 파일 열기",
   "chat.attachments.topicHistory": "주제 기록 · 메시지 {count}개",
   "chat.attachments.preview.openPdf": "PDF 미리 보기 열기",
+  "chat.attachments.preview.openFile": "파일 미리 보기 열기",
+  "chat.attachments.preview.attachmentUnavailable": "이 첨부 파일은 더 이상 미리 볼 수 없습니다.",
   "chat.attachments.preview.title": "이미지 미리 보기",
   "chat.attachments.preview.pdfLoading": "PDF 미리 보기 불러오는 중…",
   "chat.attachments.preview.pdfUnavailable": "이 PDF는 더 이상 미리 볼 수 없습니다.",
@@ -7308,6 +7448,8 @@ const koKR: Record<string, string> = {
   "chat.slash.emptyResults": "일치하는 슬래시 명령이 없습니다",
   // Errors
   "chat.error.connectionLost": "에이전트와의 연결이 끊어졌습니다",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "ZCode 에이전트 런타임이 회수되어 다시 연결하지 못했습니다",
   "chat.error.processExited": "에이전트 프로세스가 예기치 않게 종료되었습니다",
   "chat.error.dismiss": "오류 닫기",
   "chat.error.retry": "다시 시도",
@@ -7687,7 +7829,6 @@ const koKR: Record<string, string> = {
   "feedback.time.daysAgo": "{count}일 전",
   "feedback.time.submittedAt": "제출: {time}",
   "feedback.title.fallback": "사용자 피드백",
-  "feedback.submit.notReported": "보고되지 않음",
   "feedback.tickets.newFeedback": "새 피드백",
   "feedback.tickets.backToList": "목록으로 돌아가기",
   "feedback.tickets.empty.title": "아직 피드백이 없습니다",
@@ -7920,6 +8061,8 @@ const koKR: Record<string, string> = {
   "feedback.submit.submitting": "제출 중",
   "feedback.submit.submit": "피드백 제출",
   "feedback.submit.screenshotLimit": "스크린샷은 최대 {count}개까지 추가할 수 있습니다",
+  "feedback.submit.screenshotReadFailed":
+    "스크린샷 {filename}을(를) 읽지 못했습니다. 다시 추가해 주세요.",
   "feedback.featureRequest.title": "기능 요청",
   "feedback.featureRequest.descriptionLabel": "요청 설명",
   "feedback.featureRequest.descriptionPlaceholder":
@@ -8120,6 +8263,7 @@ const koKR: Record<string, string> = {
   "automations.runNowQueued": "트리거됨 — 곧 시작됩니다",
   "automations.runNowAlreadyRunning": "이미 실행이 진행 중입니다",
   "automations.runNowFailed": "실행을 트리거할 수 없습니다",
+  "automations.runNowHostMismatch": "이 작업은 다른 기기에 속해 있어 여기서 실행할 수 없습니다",
   "automations.error.create": "작업을 만들 수 없습니다. 다시 시도하세요.",
   "automations.error.createLimit":
     "일시 중지, 완료, 실패한 작업을 포함하여 예약된 작업은 최대 {limit}개까지 유지할 수 있습니다. 새로 만들기 전에 하나를 삭제하세요.",
@@ -8580,6 +8724,8 @@ const koKR: Record<string, string> = {
   "remoteSync.dependency.missingSkills": "원격에 없는 스킬: {names}",
   "remoteSync.dependency.nameSeparator": ", ",
   "remoteSync.dependency.groupSeparator": "; ",
+  "remoteSync.subagents.builtInModelFollowMain": "내장 · 메인 모델 따르기",
+  "remoteSync.subagents.targetModelFollowMain": "원격: 메인 모델 따르기",
   "remoteSync.subagents.builtInModel": "기본 제공 · 모델 {model}",
   "remoteSync.subagents.builtInModelWithReasoning": "기본 제공 · 모델 {model} · 추론 강도 {level}",
   "remoteSync.subagents.targetModel": "원격: {model}",
@@ -8613,6 +8759,12 @@ const koKR: Record<string, string> = {
   "remoteSync.providers.error.sessionUnavailable": "원격 연결을 더 이상 사용할 수 없습니다",
   "remoteSync.providers.error.hostExecutionFailed": "이 기기에서 동기화를 실행할 수 없습니다",
   "remoteSync.providers.error.unknown": "알 수 없는 오류",
+  "conversationShare.warning.summary":
+    "공유되었습니다. 파일 {count}개를 건너뛰어 링크에 포함되지 않았습니다.",
+  "conversationShare.partial.preflightSkipped":
+    "파일 {count}개가 공유에 포함되지 않습니다. 계속하면 건너뜁니다.",
+  "chat.selections.limit.count": "주석은 최대 8개까지 추가할 수 있습니다.",
+  "feedback.submit.notReported": "보고되지 않음",
 };
 
 export default koKR;

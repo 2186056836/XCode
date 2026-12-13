@@ -106,14 +106,18 @@ function useProviderBindingView(providerId: string) {
  *
  * **停用的池不进候选**：停用意味着引用它的连接已被重置回「跟随全局」（host 侧摘绑定），
  * 再列出来只会让用户绑到一个用不了的条目上。
- * 供应商没有连接（非 qoder / codebuddy）、或一条启用的池都没有时不渲染，避免空下拉。
+ * 供应商没有连接（非 qoder / codebuddy / Key 池）、或一条启用的池都没有时不渲染，避免空下拉。
+ *
+ * `compact`：嵌在 Key 池那种单行布局里用——收窄下拉、不占「出口」文字位（语义改由 aria-label 承担）。
  */
 export function ProviderAccountBinding({
   providerId,
   accountId,
+  compact = false,
 }: {
   providerId: string;
   accountId: string;
+  compact?: boolean;
 }) {
   const { intl } = useZCodeIntl();
   const { loaded, service, view, setView } = useProviderBindingView(providerId);
@@ -127,9 +131,12 @@ export function ProviderAccountBinding({
     return null;
   }
 
+  const exitLabel = intl.formatMessage({ id: "settings.proxyPool.accountExit" });
   return (
-    <div className="mt-1 flex items-center gap-2 text-ui-sm text-foreground-subtle">
-      <span>{intl.formatMessage({ id: "settings.proxyPool.accountExit" })}</span>
+    <div
+      className={`${compact ? "shrink-0" : "mt-1"} flex items-center gap-2 text-ui-sm text-foreground-subtle`}
+    >
+      {compact ? null : <span>{exitLabel}</span>}
       <Select
         value={boundEntryId ?? FOLLOW_GLOBAL_VALUE}
         onValueChange={(value) => {
@@ -143,7 +150,7 @@ export function ProviderAccountBinding({
             .catch(() => undefined);
         }}
       >
-        <SelectTrigger className="w-44">
+        <SelectTrigger className={compact ? "w-32" : "w-44"} aria-label={compact ? exitLabel : undefined}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

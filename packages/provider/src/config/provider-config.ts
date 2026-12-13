@@ -32,17 +32,23 @@ export type ApiKeyAccessConfigInput = Omit<ApiKeyAccessConfigObject, "type"> & {
 };
 
 export type ApiKeyAccessConfigObject = Readonly<z.infer<typeof apiKeyAccessDataSchema>>;
+export type ProviderApiKeyEntry = NonNullable<ApiKeyAccessConfigObject["apiKeys"]>[number];
+export type ProviderKeyRotation = NonNullable<ApiKeyAccessConfigObject["keyRotation"]>;
 
 export class ApiKeyAccessConfig extends ConfigOverlay<ApiKeyAccessConfig> {
   readonly type: ApiKeyAccessConfigObject["type"];
   readonly apiKey?: ApiKeyAccessConfigInput["apiKey"];
   readonly apiKeyManagementUrl?: ApiKeyAccessConfigInput["apiKeyManagementUrl"];
+  readonly apiKeys?: ApiKeyAccessConfigInput["apiKeys"];
+  readonly keyRotation?: ApiKeyAccessConfigInput["keyRotation"];
 
   constructor(input: ApiKeyAccessConfigInput = {}) {
     super();
     this.type = input.type ?? "api-key";
     this.apiKey = input.apiKey;
     this.apiKeyManagementUrl = input.apiKeyManagementUrl;
+    this.apiKeys = input.apiKeys;
+    this.keyRotation = input.keyRotation;
     Object.freeze(this);
   }
 
@@ -51,6 +57,8 @@ export class ApiKeyAccessConfig extends ConfigOverlay<ApiKeyAccessConfig> {
       type: next.type,
       apiKey: this.overlayValue(this.apiKey, next.apiKey),
       apiKeyManagementUrl: this.overlayValue(this.apiKeyManagementUrl, next.apiKeyManagementUrl),
+      apiKeys: this.overlayValue(this.apiKeys, next.apiKeys),
+      keyRotation: this.overlayValue(this.keyRotation, next.keyRotation),
     });
   }
 
@@ -64,6 +72,8 @@ export class ApiKeyAccessConfig extends ConfigOverlay<ApiKeyAccessConfig> {
       ...objectWithoutUndefined({
         apiKey: this.apiKey,
         apiKeyManagementUrl: this.apiKeyManagementUrl,
+        apiKeys: this.apiKeys,
+        keyRotation: this.keyRotation,
       }),
     };
   }

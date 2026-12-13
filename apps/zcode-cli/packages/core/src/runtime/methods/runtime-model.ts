@@ -20,6 +20,7 @@ import {
 } from "./model-request-session-type.js";
 import { getOffPeakModelBinding } from "../off-peak/model-binding.js";
 import { readSessionFeatures } from "../session-features/contract.js";
+import { createModelRequestAttribution } from "./model-runtime-headers.js";
 
 export function createRuntimeModel(
   runtime: AgentRuntimeInternal,
@@ -82,7 +83,7 @@ function withRuntimeInvocationLayer(
   };
   // 会话能力标签在会话中途增加，而 turn model、subagent 复用的父句柄都会长期持有，所以每次调用
   // 时读取 owner 的当前集合，不在创建句柄时存快照。显式写 undefined：不让调用层带进别的值。
-  return withOutermostRuntimeLayer(model, () => {
+  return withOutermostRuntimeLayer(runtime, model, () => {
     const features = includeSessionFeatures ? readSessionFeatures(runtime) : [];
     return {
       ...layer,
@@ -111,18 +112,28 @@ const RUNTIME_LAYER_APPLIED: unique symbol = Symbol("runtimeLayerApplied");
 type MarkedInvocationContext = ModelInvocationContext & { [RUNTIME_LAYER_APPLIED]?: true };
 
 function withOutermostRuntimeLayer(
+  runtime: AgentRuntimeInternal,
   model: Model,
   resolveLayer: () => ModelInvocationContext,
 ): Model {
-  const call = <T>(run: () => T): T => {
+  const prepare = (request: ModelRequest) => {
     const current = getCurrentModelInvocationContext() as MarkedInvocationContext | undefined;
-    if (current?.[RUNTIME_LAYER_APPLIED] === true) return run();
-    const marked: MarkedInvocationContext = {
+    if (current?.[RUNTIME_LAYER_APPLIED] === true) return undefined;
+    const attribution = createModelRequestAttribution(
+      runtime,
+      {
+        model,
+        abortSignal: request.abortSignal,
+      },
+      current,
+    );
+    const context: MarkedInvocationContext = {
       ...current,
       ...resolveLayer(),
+      ...attribution.context,
       [RUNTIME_LAYER_APPLIED]: true,
     };
-    return runWithModelInvocationContext(marked, run);
+    return { context, close: attribution.close };
   };
   const wrapped: Model = {
     providerId: model.providerId,
@@ -133,13 +144,30 @@ function withOutermostRuntimeLayer(
     optionSpecs: model.optionSpecs,
     options: model.options,
     bind(options) {
-      return withOutermostRuntimeLayer(model.bind(options), resolveLayer);
+      return withOutermostRuntimeLayer(runtime, model.bind(options), resolveLayer);
     },
-    generateText(request) {
-      return call(() => model.generateText(request));
+    async generateText(request) {
+      const scope = prepare(request);
+      if (!scope) return model.generateText(request);
+      try {
+        return await runWithModelInvocationContext(scope.context, () =>
+          model.generateText(request),
+        );
+      } finally {
+        scope.close();
+      }
     },
     streamText(request) {
-      return call(() => model.streamText(request));
+      const scope = prepare(request);
+      if (!scope) return model.streamText(request);
+      return runWithModelInvocationContext(scope.context, async function* () {
+        try {
+          yield* model.streamText(request);
+        } finally {
+          // 包括 iterator.return()/throw()；已结束调用的迟到传输回报不能改写 usage。
+          scope.close();
+        }
+      });
     },
   };
   return Object.freeze(wrapped);

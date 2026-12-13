@@ -65,6 +65,7 @@
         border-radius: inherit;
       }
 
+      /* 与上游一致：Z 56px 宽（x 高 47.7）；X 用同一画布 256×218，高度与 Z 相同。 */
       .startup-logo {
         width: 56px;
         height: auto;
@@ -115,13 +116,21 @@
       aria-label="Loading..."
     >
       <div class="startup-logo-shell">
-        <img
-          src="/app-logo.png"
+        <!-- 品牌 X 与 React 启动徽标共用同一 path；画布 256×218 与上游 Z 一致，X 高度也相同。 -->
+        <svg
           class="startup-logo"
-          alt=""
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 256 218"
+          fill="none"
           aria-hidden="true"
-          style="width: 64px; height: 64px; object-fit: cover; border-radius: 16px;"
-        />
+          focusable="false"
+        >
+          <path
+            fill="currentColor"
+            fill-rule="evenodd"
+            d="M19.132 0 L101.247 96.165 L19.132 217.736 L89.236 217.736 L139.32 143.556 L204.109 217.081 L230.826 217.736 L154.025 122.881 L236.868 0 L168.73 0 L113.331 79.494 L47.159 2.038 Z M202.144 17.398 L82.611 196.989 L54.511 200.338 L176.082 18.709 Z"
+          />
+        </svg>
       </div>
     </div>
     <script type="module">

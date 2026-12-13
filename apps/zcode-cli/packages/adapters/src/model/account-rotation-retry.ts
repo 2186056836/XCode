@@ -1,7 +1,11 @@
 import type { Logger } from "@zcode/contracts";
 import { inspectProviderFailure } from "./failure-classifier.js";
 import {
+  getErrorCode,
   getHttpResponseStatus,
+  isNetworkFailure,
+  isProxyFailure,
+  isTimeoutFailure,
   unwrapRetryError,
 } from "./failure-inspection.js";
 import type { AiSdkModelTextRequest, ResolvedAiSdkModel } from "./runner-runtime.js";
@@ -34,6 +38,8 @@ const MAX_ROTATION_ATTEMPTS = 4;
  *   `statusCodes`；zai / bigmodel 账号族把业务错误包在 HTTP 200 里（providerCode
  *   在响应体），只有额度耗尽 1005 下发在 `providerCodes` 里——额度按账号隔离，
  *   换号才有意义，其余错误（并发/鉴权/限流）应走重试而不是切号。
+ * - `transient: true`（XCode fork 的通用 Key 池）：除状态码命中外，5xx 与没有 HTTP 状态码的
+ *   超时 / 网络 / 代理类失败也换号（对齐 9router 的瞬时冷却规则）。
  *
  * 这里不内置任何触发白名单：策略唯一来源是 host，adapter 只做「命中就申请重试」。
  */
@@ -47,6 +53,7 @@ export class AccountRotationRetry {
     enabled: boolean;
     statusCodes: readonly number[];
     providerCodes?: readonly string[];
+    transient?: boolean;
   } | undefined;
 
   constructor(
@@ -102,7 +109,17 @@ export class AccountRotationRetry {
     const providerCode = inspection.providerErrorCode;
     const providerCodeHit =
       providerCode !== undefined && (failover.providerCodes?.includes(providerCode) ?? false);
-    if (!statusHit && !providerCodeHit) {
+    // Key 池（transient）：5xx，以及没有 HTTP 状态码的超时 / 网络 / 代理类失败也换号；
+    // 没有状态码的流内协议错误不算——那是请求自身的问题，换 Key 只会把同一个错误重演。
+    const code = getErrorCode(unwrapRetryError(error));
+    const transientHit =
+      failover.transient === true &&
+      (status === undefined
+        ? isTimeoutFailure(error, code, status) ||
+          isNetworkFailure(code) ||
+          isProxyFailure(code)
+        : status >= 500);
+    if (!statusHit && !providerCodeHit && !transientHit) {
       return false;
     }
     // 不知道是哪个连接失败就不能换号：否则 host 可能再次选中同一个账号，形成空转。

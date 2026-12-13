@@ -1,3 +1,4 @@
+import { providerReplayPartMetadata } from "@zcode/contracts";
 import type {
   CompletedToolPartMetadata,
   MessageId,
@@ -68,6 +69,11 @@ export async function persistPendingToolPart(
         ...(options.toolCall.modelCallWrapper
           ? { modelCallWrapper: options.toolCall.modelCallWrapper }
           : {}),
+        // savePart 整体替换记录；每次状态写入都保留原始预算，避免恢复时丢失包装参数。
+        ...(options.toolCall.deferredToolTimeoutMs !== undefined
+          ? { deferredToolTimeoutMs: options.toolCall.deferredToolTimeoutMs }
+          : {}),
+        ...providerReplayPartMetadata(options.toolCall.providerReplay),
       },
       state: {
         status: "pending",

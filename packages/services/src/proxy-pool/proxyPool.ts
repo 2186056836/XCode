@@ -12,6 +12,13 @@
  *
  * 本契约同时承载**账号轮询设置**（fill-first / round-robin + sticky）的读写：账号行与
  * 绑定行在同一处渲染，UI 无需再接第二个服务。
+ *
+ * 状态时序：调用 → 单个 host 服务的串行队列 → 读取最新池/绑定 → 持久化 → 修复视图。
+ * 读取视图可能修复绑定，也必须排队；内部修复不重新入队，连通性测试不占写队列。
+ * 池删除/停用完成后，后续绑定命令只能读到最新池；失败命令不阻塞下一条命令。
+ * 账号族成员按 providerId 稳定排序，首个显式 api.proxy（含 null）是恢复依据：
+ * 整族按同一顺序写入，部分成功后读取/重试逐成员补齐，null 保留解绑意图，不能回取旧绑定。
+ * 成员修复失败向调用方报错，不能把未同步的族投影为成功；不承诺跨文件原子事务。
  */
 import type {
   ProviderProxyBinding,
@@ -127,10 +134,9 @@ export interface IProxyPoolService {
   /** 读取单个供应商的绑定视图（含连接列表）；用于供应商页的内联选择器。 */
   getProviderBinding(providerId: string): Promise<ProxyProviderBindingView | null>;
   /**
-   * 直读供应商的原始代理绑定（不过 UI 视图过滤）。
-   *
-   * 视图会把「不支持 provider 级出口」的供应商的 provider 轮询摘掉，但请求侧
-   * 仍按原始绑定出站——记账要显示真实出口，必须读原始绑定。
+   * 请求期代理快照：在服务队列内按最新池列表刷新，并先修复账号族全部成员。
+   * 不应用 UI 能力过滤，保留原始 provider 级出口；失效池不能继续随旧快照出站。
+   * 持久化修复失败则拒绝，不返回部分同步的旧绑定；无需先打开设置页。
    */
   getProviderProxyBinding(providerId: string): Promise<ProviderProxyBinding | undefined>;
   /**
@@ -195,6 +201,21 @@ export function supportsAccountBinding(
   // zai / bigmodel：账号是 family 级的 OAuth 账号，不挂在任何单个 provider 上。调用方在这种
   // 场景下传的是 family id（伪 providerId），没有 requestProfile 可查。
   return providerId !== undefined && resolveAccountFamilyProviderId(providerId) !== null;
+}
+
+/**
+ * XCode fork：开了 Key 池的 api-key 供应商——池里每把 Key 是一条「连接」，可逐条绑代理池
+ * （对齐 9router 每条 connection 的 `proxyPoolId`）。连接 id 与轮询选号下发的 connectionId
+ * 同源（见 accountRotation 的 buildApiKeyRotationCandidates），agent 侧按它命中绑定表。
+ *
+ * 这里按结构判断而不 import provider 包：本文件是 browser-safe 契约。
+ */
+export function supportsApiKeyPoolBinding(access: unknown): boolean {
+  if (!access || typeof access !== "object") {
+    return false;
+  }
+  const { type, apiKeys } = access as { type?: unknown; apiKeys?: unknown };
+  return type === "api-key" && Array.isArray(apiKeys) && apiKeys.length > 0;
 }
 
 /**

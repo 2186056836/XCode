@@ -21,6 +21,7 @@ import {
   createUuid,
   computeLineChangeStat,
   sanitizeTelemetrySkillName,
+  normalizeToolErrorCode,
   decodeCustomModelValue,
 } from "@zcode/shared";
 export interface ComposerInputTimingSnapshot {
@@ -41,6 +42,14 @@ interface PromptTelemetryState {
   waitingMs: number;
   permissionWaitsByRequestId: Map<string, PermissionWaitState>;
   firstTokenAt: number | null;
+  isFirstMessage?: boolean;
+  sendMode?: "direct" | "queued";
+  /** 失败轮归因（turn.failure）；只在失败终态写入 message_completion。 */
+  failureAttribution?: PromptFailureAttribution;
+  ttftOutputKind?: "reasoning" | "text" | "tool";
+  ttftRequestId?: string;
+  ttftCandidateRequestId?: string;
+  ttftUsage?: { requestId: string; inputTokens?: number; cachedInputTokens?: number };
   usage: ZCodeUsage | null;
   usageEventKeys: Set<string>;
   finalizedAgentStepCount: number;
@@ -64,7 +73,29 @@ interface FinalizePromptTelemetryInput {
   errorMsg?: string;
   messageSource?: PromptMessageSource;
   agentComposition?: AgentComposition;
+  /** 本轮被用户打断前，App 记下的最后一次打断意图；只在 user_interrupt 终态写入。 */
+  interruptSource?: InterruptSource;
 }
+
+/**
+ * `message_completion.interrupt_source`（2026-12-04）：用户打断这一轮的方式，由 App 在发出
+ * stop / 抢占命令前记到正在运行的轮上（ConversationTelemetryEngine.noteInterruptIntent）。
+ * - `stop_button` / `stop_escape`：输入框的停止按钮、Esc
+ * - `send_now`：运行中用「立即发送」（队列模式下 Ctrl/⌘+Enter）直接发出新消息
+ * - `queue_send_now`：队列项上的「立即」
+ * - `edit_resend`：运行中编辑之前的消息重发
+ * - `unknown`：没有 App 侧意图（IM 机器人话题、扫码远控、CLI 自己取消等）
+ * 非 user_interrupt 终态为空串；旧客户端没有这个键。
+ */
+export type InterruptSource =
+  | "stop_button"
+  | "stop_escape"
+  | "send_now"
+  | "queue_send_now"
+  | "edit_resend"
+  | "unknown";
+
+const USER_INTERRUPT_PROMPT_STATUS = "user_interrupt";
 
 /** 独立 background wake 轮的来源：Agent 工具的后台子代理，或 dynamic-workflow run 的通知。 */
 export type PromptMessageSource = "background_subagent" | "background_workflow";
@@ -328,12 +359,18 @@ function cronCreateAutomationId(content: unknown): string | undefined {
   return typeof automationId === "string" && automationId.trim() ? automationId.trim() : undefined;
 }
 
-function markPromptFirstToken(prompt: PromptTelemetryState, now: number): void {
+function markPromptFirstToken(
+  prompt: PromptTelemetryState,
+  now: number,
+  kind: "reasoning" | "text" | "tool",
+): void {
   if (prompt.firstTokenAt !== null) {
     return;
   }
 
   prompt.firstTokenAt = now;
+  prompt.ttftOutputKind = kind;
+  prompt.ttftRequestId = prompt.ttftCandidateRequestId;
 }
 
 function finalizeAgentStep(input: {
@@ -343,6 +380,8 @@ function finalizeAgentStep(input: {
   status: string;
   errorType?: string;
   errorMsg?: string;
+  /** 工具终态的原始 errorCode；只在失败的 tool step 上归一后写入 error_code。 */
+  errorCode?: string;
   generationTailFinalizeMs?: number;
   automationId?: string;
 }): FinalizedAgentStepTelemetry {
@@ -403,6 +442,9 @@ function finalizeAgentStep(input: {
       total_tokens: String(usage?.totalTokens ?? 0),
       error_type: normalizedStatus === "success" ? "" : (input.errorType ?? "UNKNOWN"),
       error_msg: normalizedStatus === "success" ? "" : (input.errorMsg ?? ""),
+      // error_type 对工具失败一直是 TOOL_EXEC_ERROR，原因只能从这里拆；原文不出本机。
+      error_code:
+        isToolCall && normalizedStatus === "fail" ? normalizeToolErrorCode(input.errorCode) : "",
       ...(input.automationId ? { automation_id: input.automationId } : {}),
       ...(isToolCall && (input.step.pluginMetadata?.pluginId || input.step.skillMetadata?.pluginId)
         ? {
@@ -1000,6 +1042,10 @@ export function recordPromptModelRequestStarted(
     return;
   }
 
+  if (active.firstTokenAt === null && (!event.querySource || event.querySource === "main_turn")) {
+    active.ttftCandidateRequestId = event.requestId?.trim();
+    active.ttftUsage = undefined;
+  }
   const state = getAgentStepTelemetryState(taskId);
   state.currentModelRequest = {
     ...(event.requestId?.trim() ? { requestId: event.requestId.trim() } : {}),
@@ -1181,7 +1227,7 @@ export function recordAgentStepTelemetryEvent(input: {
 
   switch (input.event.type) {
     case "agent_thought_chunk":
-      markPromptFirstToken(prompt, now);
+      markPromptFirstToken(prompt, now, "reasoning");
       if (!state.reasoningStep) {
         closeGenerationStep(
           prompt,
@@ -1206,7 +1252,7 @@ export function recordAgentStepTelemetryEvent(input: {
         // 不能把它当主 assistant 正文创建 generation step 或刷新正文尾包时间。
         return finalized;
       }
-      markPromptFirstToken(prompt, now);
+      markPromptFirstToken(prompt, now, "text");
       closeReasoningStep(prompt, state, now, finalized);
       if (!state.generationStep) {
         state.generationStep = createAgentStep(state, "generation", now);
@@ -1215,7 +1261,7 @@ export function recordAgentStepTelemetryEvent(input: {
       return finalized;
 
     case "tool_call": {
-      markPromptFirstToken(prompt, now);
+      markPromptFirstToken(prompt, now, "tool");
       closeReasoningStep(prompt, state, now, finalized);
       closeGenerationStep(
         prompt,
@@ -1247,7 +1293,7 @@ export function recordAgentStepTelemetryEvent(input: {
     }
 
     case "tool_call_update": {
-      markPromptFirstToken(prompt, now);
+      markPromptFirstToken(prompt, now, "tool");
       if (input.event.status === "pending" || input.event.status === "in_progress") {
         if (!state.toolStepsById.has(input.event.toolId)) {
           closeReasoningStep(prompt, state, now, finalized);
@@ -1322,6 +1368,7 @@ export function recordAgentStepTelemetryEvent(input: {
           status: input.event.status,
           errorType: input.event.status === "failed" ? "TOOL_EXEC_ERROR" : undefined,
           errorMsg: input.event.error,
+          errorCode: input.event.errorCode,
           // Bug 原因：兼容流过去只把工具名和状态交给 agent_step，CronCreate
           // 返回的新任务 ID 留在 content 中，导致运营无法关联创建步骤与任务。
           automationId:
@@ -1397,6 +1444,62 @@ export function getActivePromptModelName(taskId: string): string | undefined {
 
 export function getActivePromptMessageId(taskId: string): string | undefined {
   return activePromptTelemetryByTask.get(taskId)?.messageId;
+}
+
+export function recordPromptAdmissionTelemetry(
+  taskId: string,
+  facts: {
+    isFirstMessage?: boolean;
+    sendMode?: "direct" | "queued";
+  },
+): void {
+  const active = activePromptTelemetryByTask.get(taskId);
+  if (!active) return;
+  active.isFirstMessage = facts.isFirstMessage;
+  active.sendMode = facts.sendMode;
+}
+
+/** 引擎 terminalStatus() 的失败值；失败归因只在这个终态写入 completion。 */
+const FAILED_PROMPT_STATUS = "fail";
+
+export interface PromptFailureAttribution {
+  errorReason?: string;
+  errorStatusCode?: number;
+  providerErrorCode?: string;
+}
+
+/** 失败轮归因先于终态到达；同一轮重复到达时以最后一次为准。 */
+export function recordPromptFailureAttribution(
+  taskId: string,
+  facts: PromptFailureAttribution,
+): void {
+  const active = activePromptTelemetryByTask.get(taskId);
+  if (!active) return;
+  active.failureAttribution = {
+    ...(facts.errorReason ? { errorReason: facts.errorReason } : {}),
+    ...(facts.errorStatusCode !== undefined ? { errorStatusCode: facts.errorStatusCode } : {}),
+    ...(facts.providerErrorCode ? { providerErrorCode: facts.providerErrorCode } : {}),
+  };
+}
+
+/** 独立请求指标只服务首响归属，绝不再次累加 message/agent_step Token。 */
+export function recordPromptRequestMetrics(input: {
+  taskId: string;
+  requestId: string;
+  inputTokens?: number;
+  cacheReadTokens?: number;
+}): void {
+  const active = activePromptTelemetryByTask.get(input.taskId);
+  if (!active) return;
+  // 指标可能先于 tool_call；首响后只允许冻结的请求回填。
+  const target =
+    active.firstTokenAt === null ? active.ttftCandidateRequestId : active.ttftRequestId;
+  if (input.requestId !== target) return;
+  active.ttftUsage = {
+    requestId: input.requestId,
+    inputTokens: input.inputTokens,
+    cachedInputTokens: input.cacheReadTokens,
+  };
 }
 
 export function recordPromptTokenUsageDelta(input: {
@@ -1518,6 +1621,8 @@ export function finalizePromptTelemetry(
     ? ""
     : input.errorType?.trim() || (active.toolCallFailed > 0 ? "TOOL_CALL_FAILED" : "UNKNOWN");
   const errorMsg = isSuccess ? "" : input.errorMsg?.trim() || active.firstToolCallError;
+  const failureAttribution =
+    input.status === FAILED_PROMPT_STATUS ? active.failureAttribution : undefined;
 
   return {
     taskId: input.taskId,
@@ -1531,6 +1636,20 @@ export function finalizePromptTelemetry(
       waiting_ms: String(active.waitingMs),
       generated_code_lines: String(generatedCodeLines),
       file_change_cnt: String(changedFileCount),
+      is_first_message:
+        active.isFirstMessage === undefined ? "unknown" : active.isFirstMessage ? "1" : "0",
+      send_mode: active.sendMode ?? "unknown",
+      ttft_output_kind:
+        active.firstTokenAt === null ? "none" : (active.ttftOutputKind ?? "unknown"),
+      ttft_request_id: active.ttftRequestId ?? "",
+      ttft_input_tokens:
+        active.ttftRequestId && active.ttftUsage?.requestId === active.ttftRequestId
+          ? String(active.ttftUsage.inputTokens ?? "")
+          : "",
+      ttft_cached_input_tokens:
+        active.ttftRequestId && active.ttftUsage?.requestId === active.ttftRequestId
+          ? String(active.ttftUsage.cachedInputTokens ?? "")
+          : "",
       time_to_first_token:
         active.firstTokenAt === null
           ? "-1"
@@ -1545,6 +1664,17 @@ export function finalizePromptTelemetry(
       tool_call_failed: String(active.toolCallFailed),
       error_type: errorType,
       error_msg: errorMsg,
+      // 失败原因拆分（2026-11-30）：error_type 对模型失败常是笼统的 model_request_failed / MODEL_ERROR，
+      // 细分原因只在客户端算出过。只在失败终态写入：成功、用户中断或没有归因时为空串（即使之前
+      // 收到过本轮的 turn.failure）；旧客户端没有这三个键。
+      error_reason: failureAttribution?.errorReason ?? "",
+      error_status_code:
+        failureAttribution?.errorStatusCode === undefined
+          ? ""
+          : String(failureAttribution.errorStatusCode),
+      error_provider_code: failureAttribution?.providerErrorCode ?? "",
+      interrupt_source:
+        input.status === USER_INTERRUPT_PROMPT_STATUS ? (input.interruptSource ?? "unknown") : "",
     },
   };
 }

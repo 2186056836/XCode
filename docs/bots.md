@@ -11,6 +11,56 @@ Bots lets a private third-party chat drive the same XCode task flow as the UI in
 
 Secrets still live in `CredentialService`; config files only store refs such as `credentialRef` and `webhookSecretRef`.
 
+### Invalid local JSON
+
+Malformed current or legacy Bot JSON must fail closed. The error identifies the
+file basename; service diagnostics record its byte size and parser stack, without
+logging file contents. Preserve the invalid file unchanged. Do not silently clear
+bindings, reset cursors, or fall back from an invalid current file to legacy data.
+The Bots dialog offers **Back up and restore** when the selected current or
+legacy file cannot be parsed or fails its schema. The user must confirm the
+impact before recovery. Configuration recovery requires re-adding existing Bots;
+state recovery keeps Bot configuration but resets active associations, group
+authorizations and message cursors. Credentials and task history are never deleted.
+
+Recovery belongs to BotsRepo. The UI passes the inspected file identity and
+content fingerprint, never an arbitrary path. Under config-then-state file locks,
+the repo rechecks which file is authoritative and its fingerprint, backs up all
+affected originals beside their source files, verifies those backups, then writes
+empty v3 data for the affected kinds only. A failed backup or stale confirmation
+must not overwrite current data. An invalid legacy file remains unchanged; a new
+empty v3 file prevents importing it again. Never import an older backup silently.
+
+BotsService stops channel runtimes and invalidates old subscriptions/preparation
+before replacing storage. Recovery uses the existing state-write queue; old
+asynchronous stream starts cannot reattach after recovery. After recovery, restart
+the existing channel runtimes and refresh the dialog. No app restart is required.
+
+```text
+inspect → recovery banner → explicit confirmation → stop old Bot activity
+  → config/state locks → recheck fingerprint → back up and verify → reset
+  → refresh Bot runtime/UI → add Bot successfully
+       failure before reset → preserve original files and allow retry
+```
+
+Configuration saves use the existing state-write queue to read configuration and
+state before writing configuration. A state parse failure must not add a Bot or
+change existing configuration. This is a validation-before-write guarantee, not
+a transaction across both files or a fix for an unknown corruption source.
+
+```text
+save → existing state-write queue → read config → read state → write config
+                                      └─ parse error ─┘        → reconcile state
+                                         stop; keep files
+```
+
+Acceptance: Weixin and Feishu saves with invalid config/state report the affected
+filename and leave the config unchanged; valid files save normally. Legacy JSON
+parse failures retain their own filename. Cancelling recovery changes no files.
+Confirmed recovery preserves backups and valid counterpart files, and the same
+dialog can create a Bot afterward. Desktop uses the same service error;
+continuous/replayable task routing and remote workspace identity are unchanged.
+
 Workspace isolation uses:
 
 ```ts
@@ -53,6 +103,13 @@ constructing a client. Feishu and Lark retain their respective domains and share
 the same loading path. Closing a connection releases its existing resources but
 does not promise to unload the SDK module. This changes loading cost only; Bot,
 desktop continuous, and mobile replayable routing remain unchanged.
+
+Every runtime that hosts the provider must keep the SDK as a runtime external
+loaded by Node: the Desktop Host and the remote Source Server
+(`packages/zcode-server-cli`) both emit a bare `import("@larksuiteoapi/node-sdk")`.
+The SDK must not be inlined into an ESM bundle, because its CommonJS dependencies
+`require` Node built-ins; see the Server CLI staging rules in
+[r2-server-cli-and-daemon](architecture/r2-server-cli-and-daemon.md).
 
 Acceptance: provider-only and HTTP/card operations do not evaluate the SDK;
 the first valid connection loads it; invalid credentials and pre-cancelled
@@ -150,6 +207,7 @@ Delivery semantics:
 
 - Scheduled and manual runs of a Bot-origin automation both deliver their terminal result to the original chat.
 - The scheduler registers the Bot subscription before sending the prompt, so a fast terminal event cannot beat the listener.
+- The strict App `turn.started` schema accepts the optional boolean `isFirstMessage` emitted by the CLI. Telemetry attribution must not drop the start event or prevent per-turn buffer reset. Group queue regression holds the first response after its initial chunk, waits for the second input to be acknowledged as queued, then explicitly releases completion; the second delivery must not contain the first result.
 - The Agent `turn.started` event must preserve the Host-admitted `automationId` across the strict App protocol boundary. The services projection must emit `task_run_started` before that run's chunks or terminal event; a reused private subscription uses this start event to replace the previous input id and clear per-run buffers.
 - Automation delivery uses `summary_changes`: intermediate assistant chunks and tool traces do not create extra chat messages; completion sends the final assistant result plus change summary, and failure sends one localized failure message.
 - The persisted target survives application restart. Workspace isolation still uses `workspaceIdentity?.trim() || workspacePath`; filesystem execution continues to use `workspacePath`.

@@ -7,11 +7,9 @@ import {
   type TurnInputIntentMetadata,
 } from "@zcode/contracts";
 import { sortReasoningLevelsByIntensity } from "@zcode/shared";
-import { getCurrentModelInvocationContext } from "../deps.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { cloneModelSelection } from "../model-selection.js";
-import { createRefreshRuntimeHeadersBeforeModelAttempt } from "./model-runtime-headers.js";
-import { createRuntimeModel, withModelInvocationContext } from "./runtime-model.js";
+import { createRuntimeModel } from "./runtime-model.js";
 import { applyRuntimeExecutionState } from "../execution-state.js";
 import { acceptOffPeakUserTakeover, selectionForPersistence } from "../off-peak/runtime.js";
 
@@ -115,18 +113,12 @@ export function createTurnModel(
   } = {},
 ): Model {
   const selection = options.selection ?? runtime.getSessionModelSelection();
-  const model = createRuntimeModel(runtime, {
+  // 刷新默认值由每次调用的最外层 runtime 安装；句柄包装器不能覆盖调用方显式上下文。
+  return createRuntimeModel(runtime, {
     selection,
     requestDependencies: options.requestDependencies,
     retryBudget: options.retryBudget,
   });
-  return withModelInvocationContext(model, (request) => ({
-    refreshRuntimeHeadersBeforeAttempt: createRefreshRuntimeHeadersBeforeModelAttempt(runtime, {
-      abortSignal: request.abortSignal,
-      model,
-      traceContext: getCurrentModelInvocationContext()?.traceContext ?? runtime.rootTraceContext,
-    }),
-  }));
 }
 
 /**

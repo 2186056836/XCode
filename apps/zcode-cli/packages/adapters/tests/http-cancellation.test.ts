@@ -16,6 +16,7 @@ import { z } from "zod";
 import forge from "node-forge";
 import { createMcpAdapter } from "../src/mcp/index.js";
 import { createNetworkProxyFetch } from "../src/network/proxy-fetch.js";
+import { createProviderProxyFetch } from "../src/network/provider-proxy-fetch.js";
 import { createNodeHttpClientAdapter } from "../src/http/index.js";
 
 setFlagsFromString("--expose-gc");
@@ -107,6 +108,56 @@ async function httpsProxyFixture(handler: http.RequestListener) {
 }
 
 describe("request cancellation owns transport lifetime", () => {
+  it.each([false, true])(
+    "pool TLS preserves custom CA and post-response abort (noProxy=%s)",
+    async (bypass) => {
+      const fixture = await httpsProxyFixture((request, response) => {
+        request.resume();
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end('{"ok":true}');
+      });
+      const reports: unknown[] = [];
+      const fetch = createProviderProxyFetch({
+        binding: {
+          bindings: {
+            selected: {
+              id: "local-pool",
+              name: "local-pool",
+              type: "http",
+              isActive: true,
+              proxyUrl: fixture.network.httpProxy,
+              strictProxy: true,
+              ...(bypass ? { noProxy: "localhost" } : {}),
+            },
+          },
+        },
+        providerId: "local-test",
+        accountId: "selected",
+        env: {},
+        caCertFile: fixture.network.caCertFile,
+        fetch: async () => {
+          throw new Error("bound TLS must not inherit");
+        },
+        onResolvedEgress: (egress) => reports.push(egress),
+      });
+      try {
+        const controller = new AbortController();
+        const response = await fetch(fixture.url, { signal: controller.signal });
+        expect(await response.json()).toEqual({ ok: true });
+        controller.abort(new Error("finished TLS request"));
+        await setImmediate();
+        await setImmediate();
+        expect(reports).toEqual([
+          bypass
+            ? { kind: "direct" }
+            : { kind: "pool", proxyPoolId: "local-pool", proxyDisplayName: "local-pool" },
+        ]);
+      } finally {
+        await fixture.close();
+      }
+    },
+  );
+
   it("keeps request errors handled when MCP closes immediately after reading an HTTPS response", async () => {
     const fixture = await httpsProxyFixture((request, response) => {
       request.resume();

@@ -3,7 +3,9 @@ import type {
   ConfigValidationIssue,
   AccountProviderState,
   ModelConfigObject,
+  ProviderApiKeyEntry,
   ProviderConfigObject,
+  ProviderKeyRotation,
   ProviderSettingsProviderView,
 } from "@zcode/provider";
 
@@ -65,4 +67,20 @@ export function getProviderFormApiKeyManagementUrl(
   return isApiKeyAccess(provider.config.access)
     ? (provider.config.access.apiKeyManagementUrl ?? undefined)
     : undefined;
+}
+
+/** XCode fork：表单里的 API Key 池（可变副本，供编辑）。 */
+export function getProviderFormApiKeys(
+  provider: Pick<ProviderSettingsFormProvider, "config">,
+): ProviderApiKeyEntry[] {
+  if (!isApiKeyAccess(provider.config.access)) return [];
+  return (provider.config.access.apiKeys ?? []).map((entry) => ({ ...entry }));
+}
+
+/** XCode fork：表单里的 Key 池轮询策略；未配置返回 null。 */
+export function getProviderFormKeyRotation(
+  provider: Pick<ProviderSettingsFormProvider, "config">,
+): ProviderKeyRotation | null {
+  if (!isApiKeyAccess(provider.config.access)) return null;
+  return provider.config.access.keyRotation ?? null;
 }

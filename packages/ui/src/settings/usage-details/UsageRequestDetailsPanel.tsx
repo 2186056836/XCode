@@ -12,7 +12,7 @@ import {
   type UsageDetailsFilters,
   type UsageDetailsStatusFilter,
 } from "@/hooks/useUsageRequestDetails.js";
-import { UsageEmptyState } from "@/settings/usage-stats/usageStatsUiParts.js";
+import { resolveUsageProxyLabel, UsageEmptyState } from "@/settings/usage-stats/usageStatsUiParts.js";
 import { UsageRequestDetailsDialog } from "./UsageRequestDetailsDialog.js";
 
 type DetailRow = ZCodeUsageRequestDetailsResult["details"][number];
@@ -302,9 +302,9 @@ export function UsageRequestDetailsPanel() {
                   </td>
                   <td
                     className="max-w-[160px] truncate px-3 py-2 text-foreground"
-                    title={row.proxyDisplayName || row.proxyPoolId}
+                    title={resolveUsageProxyLabel(intl, row)}
                   >
-                    {row.proxyDisplayName || row.proxyPoolId || "--"}
+                    {resolveUsageProxyLabel(intl, row)}
                   </td>
                   <td className="px-3 py-2">
                     <span

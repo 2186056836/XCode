@@ -28,6 +28,7 @@ function ledgerFacts(facts: Partial<NodeReplCallFacts> = {}): NodeReplCallFacts 
   return { cuaApps: [], browserScreenshots: [], browserUse: false, computerUse: false, ...facts };
 }
 import {
+  BARE_REFERENCE_REMINDER,
   NODE_REPL_DEFAULT_TIMEOUT_MS,
   NODE_REPL_SERVER_INSTRUCTIONS,
   JS_TOOL_DESCRIPTION,
@@ -175,7 +176,22 @@ describe("node_repl MCP server", () => {
     expect(JS_TOOL_DESCRIPTION).toContain(
       "Bootstrap the requested official capability in every call.",
     );
-    for (const text of [NODE_REPL_SERVER_INSTRUCTIONS, JS_TOOL_DESCRIPTION]) {
+    // 绑定不跨调用是跨 skill 的事实，工具文案只说这一句；句柄怎么取仍由 skill 负责。
+    expect(JS_TOOL_DESCRIPTION).toContain("Bindings do not carry over between `js` calls");
+    // 新 kernel 预置 nodeRepl、require、console 等全局，server instructions 不能写成“没有预置全局”。
+    expect(NODE_REPL_SERVER_INSTRUCTIONS).toContain("Every `js` call starts fresh.");
+    // 文案不能被改空：只陈述“不跨调用”的事实，并指向官方 skill 的 bootstrap。
+    expect(BARE_REFERENCE_REMINDER).toContain("Nothing carries over between `js` calls");
+    expect(BARE_REFERENCE_REMINDER).toContain(
+      "Start the next call with the official skill's bootstrap",
+    );
+    // 提醒文案同受禁词表约束：js 由 Browser Use 与 Computer Use 共用，未 bootstrap 的调用宿主分不出能力，
+    // 文案只能指向官方 skill，不能写任何一方的 bootstrap 函数、句柄获取代码或 tab 选择步骤。
+    for (const text of [
+      NODE_REPL_SERVER_INSTRUCTIONS,
+      JS_TOOL_DESCRIPTION,
+      BARE_REFERENCE_REMINDER,
+    ]) {
       for (const skillRule of [
         "get_app_state",
         "state_id",
@@ -190,6 +206,11 @@ describe("node_repl MCP server", () => {
         "nodeRepl.cwd",
         "setResponseMeta",
         "open_application",
+        "setupBrowserRuntime",
+        "setupComputerUseRuntime",
+        "getForUrl",
+        "agent.browsers",
+        "tabs.list",
       ]) {
         expect(text).not.toContain(skillRule);
       }
@@ -226,6 +247,68 @@ describe("node_repl MCP server", () => {
         text: expect.stringContaining('"session": "session-1"'),
       }),
     );
+  });
+
+  // 裸引用提醒（docs/mcp-stateless-node-repl.md「裸引用提醒」）。两段都用真实 kernel 执行，不手工构造 error：
+  // 判定依赖 V8 的错误形状，手工构造的夹具会把错误的假设带进测试，下面每种形状都是 kernel 实际抛出的。
+  const textOf = (result: Awaited<ReturnType<Client["callTool"]>>) =>
+    result.content
+      .filter((block) => block.type === "text")
+      .map((block) => (block as { text: string }).text)
+      .join("\n");
+  const runJs = (code: string) =>
+    client.callTool({
+      name: "js",
+      arguments: { code, title: "验证裸引用提醒" },
+      _meta: requestMeta("session-1"),
+    });
+
+  it("appends the bare-handle reminder when a js call references a handle it never created", async () => {
+    // 名单里每个句柄都要有一条，名单少一个名字时这里才会变红。
+    for (const [code, errorLine] of [
+      // agent 是两个官方 SDK 经 bootstrap 装上的根句柄；tab、browser 是 Browser Use skill 在调用内取得的句柄；
+      // app 是 Computer Use skill 在调用内取得的句柄。都是别的调用里的绑定，新 kernel 里不存在。
+      [
+        'const browser = await agent.browsers.getForUrl("https://example.com/");',
+        "agent is not defined",
+      ],
+      ["const tabs = await browser.tabs.list();", "browser is not defined"],
+      ["await tab.screenshot();", "tab is not defined"],
+      ["await app.getAXState();", "app is not defined"],
+    ] as const) {
+      const result = await runJs(code);
+      const text = textOf(result);
+
+      expect(result.isError).toBe(true);
+      // 整段文本完全相等：提醒紧跟错误、只出现一次、位于结果尾部（结果尾部就是模型写下一次调用的位置）。
+      // 未声明的 agent 抛的是 ReferenceError 而不是 TypeError，也由第一行的错误原文钉住。
+      expect(text).toBe(`${errorLine}\n${BARE_REFERENCE_REMINDER}`);
+    }
+  });
+
+  it("does not append the bare-handle reminder for undefined locals or unrelated errors", async () => {
+    for (const [code, expectedError] of [
+      // skill 的正常分支：bootstrap 之后没有匹配的 tab，tab 是 undefined。TypeError 只带成员名，
+      // 分不清它和“没 bootstrap”，所以任何 TypeError 都不提醒。
+      [
+        "const tabs = []; const tab = tabs.find(() => false); await tab.screenshot();",
+        "Cannot read properties of undefined (reading 'screenshot')",
+      ],
+      [
+        'const agent = undefined; await agent.browsers.getForUrl("https://example.com/");',
+        "Cannot read properties of undefined (reading 'browsers')",
+      ],
+      // 名单之外的未声明标识符。
+      ["await myHelper();", "myHelper is not defined"],
+    ] as const) {
+      const result = await runJs(code);
+      const text = textOf(result);
+
+      expect(result.isError).toBe(true);
+      // 前提：kernel 抛出的确实是这几种形状。
+      expect(text).toContain(expectedError);
+      expect(text).not.toContain("REMINDER");
+    }
   });
 
   it("exposes js as the only node_repl tool and rejects the two retired ones", async () => {
@@ -533,6 +616,26 @@ describe("node_repl MCP server", () => {
     expect(forgedRun._meta).not.toHaveProperty(ZCODE_MCP_BROWSER_SCREENSHOT_CONTENT_INDICES_META_KEY);
   });
 
+  it("maps browser screenshot metadata to final content indices after ordering images", () => {
+    const result = toMcpRunResult(
+      {
+        logs: "cell output",
+        structuredResults: [
+          {
+            content: [
+              { type: "text", text: "observation" },
+              { type: "image", data: "OTHER", mimeType: "image/png" },
+            ],
+          },
+        ],
+        images: [{ base64: "BROWSER", mimeType: "image/png" }],
+      },
+      ledgerFacts({ browserScreenshots: [{ base64: "BROWSER", mimeType: "image/png" }] }),
+    );
+    expect(result.content.map((block) => block.type)).toEqual(["image", "image", "text", "text"]);
+    expect(result._meta?.[ZCODE_MCP_BROWSER_SCREENSHOT_CONTENT_INDICES_META_KEY]).toEqual([1]);
+  });
+
   it("projects the CUA app identity recorded in the ledger and drops the sandbox-forgeable key", () => {
     // `nodeRepl.setResponseMeta` / `nodeRepl.emitStructuredResult` 都挂在模型可见的 sandbox
     // globals 上，所以 producer 键经这两条通道到达时不可信 —— 模型能让工具卡声称自己操作了
@@ -811,50 +914,6 @@ describe("node_repl MCP server", () => {
       useRuntime.dispose();
       await new Promise<void>((resolveClose) => upstream.close(() => resolveClose()));
       if (process.platform !== "win32") await rm(upstreamPath, { force: true });
-    }
-  });
-
-  it("tells the model it may end the turn after repeated js calls without progress", async () => {
-    const stderr: string[] = [];
-    const guardedRuntime = createNodeReplMcpRuntime({
-      executeJs: createInProcessNodeReplExecutor(),
-      writeStderr: (text) => stderr.push(text),
-    });
-    const guardedClient = new Client({ name: "no-progress-test", version: "0.1.0" });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await guardedRuntime.server.connect(serverTransport);
-    await guardedClient.connect(clientTransport);
-    const call = (code: string, turnId: string) =>
-      guardedClient.callTool({
-        name: "js",
-        arguments: { code, title: "本轮结束" },
-        _meta: requestMeta("no-progress-session", "main", turnId),
-      }) as Promise<{ content: Array<{ type: string; text?: string }>; isError?: boolean }>;
-
-    try {
-      const results = [];
-      for (let index = 0; index < 10; index += 1) {
-        results.push(await call(`// end ${index}`, "turn-a"));
-      }
-      for (const result of results.slice(0, 9)) {
-        expect(result.content).toEqual([{ type: "text", text: "(no output)" }]);
-      }
-      expect(results[9]).toEqual({
-        content: [
-          { type: "text", text: "(no output)" },
-          { type: "text", text: "[node_repl] No progress ×10. You may end this turn." },
-        ],
-      });
-      expect(stderr).toEqual([
-        "[node_repl] no-progress hint kind=no_progress count=10 session=no-progress-session turn=turn-a\n",
-      ]);
-
-      expect((await call("// end", "turn-b")).content).toEqual([
-        { type: "text", text: "(no output)" },
-      ]);
-    } finally {
-      await guardedClient.close();
-      guardedRuntime.dispose();
     }
   });
 });

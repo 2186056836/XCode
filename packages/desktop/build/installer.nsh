@@ -8,7 +8,7 @@
   !define XCODE_INSTALLER_ELEVATED_LOG_PATH "$WINDIR\Logs\XCode-installer.log"
 !endif
 !ifndef XCODE_INSTALLER_IS_ELEVATED_INNER
-  ; 来源只在测试夹具模拟内层，正式默认恒假会让提权进程继续使用调用方 /LOG。
+  ; 修复原因：来源只在测试夹具模拟内层，正式默认恒假会让提权进程继续使用调用方 /LOG。
   ; 使用 electron-builder 同一 UAC 判据；隔离夹具仍可显式替换，不改变真正的提权流程。
   !include UAC.nsh
   !define XCODE_INSTALLER_IS_ELEVATED_INNER `${UAC_IsInnerInstance}`
@@ -80,77 +80,356 @@
   !macro customRemoveFilesDiagnosticsComplete
     !insertmacro ZCodeReportUninstallerStage "cleanup-completed"
   !macroend
-!endif
 
-!macro customRemoveFiles
-  ; electron-builder 默认在更新时递归删除整个 $INSTDIR，用户放入的无关文件也会被清掉。
-  ; 只按上一版本随包生成的所有权清单删除，清单缺失时迁移旧版本采用 fail-open 保留策略。
-  ${if} ${isUpdated}
-    !ifdef BUILD_UNINSTALLER
-      !insertmacro customRemoveFilesDiagnosticsStart
-    !endif
+  ; $R1 为清单相对路径；$R3 返回 present、missing 或失败原因，$R2 为 Win32 错误码。
+  Function ${XCODE_UNINSTALLER_FUNCTION_PREFIX}ZCodeCheckOwnedPath
+    StrCpy $R3 "invalid-path"
+    StrCpy $R2 0
+    StrCpy $0 $R1 1
+    StrCmp $0 "" zcodeCheckPathDone
+    StrCmp $0 "\" zcodeCheckPathDone
+    StrCpy $1 0
+    StrCpy $3 ""
+    zcodeCheckPathChar:
+      StrCpy $0 $R1 1 $1
+      StrCmp $0 "" zcodeCheckPathEndComponent
+      StrCmp $0 ":" zcodeCheckPathDone
+      StrCmp $0 "/" zcodeCheckPathDone
+      StrCmp $0 "*" zcodeCheckPathDone
+      StrCmp $0 "?" zcodeCheckPathDone
+      StrCmp $0 '"' zcodeCheckPathDone
+      StrCmp $0 "<" zcodeCheckPathDone
+      StrCmp $0 ">" zcodeCheckPathDone
+      StrCmp $0 "|" zcodeCheckPathDone
+      StrCmp $0 "$\r" zcodeCheckPathDone
+      StrCmp $0 "$\n" zcodeCheckPathDone
+      StrCmp $0 "$\t" zcodeCheckPathDone
+      StrCmp $0 "\" 0 zcodeCheckPathAdvance
+    zcodeCheckPathEndComponent:
+      StrCmp $3 "." zcodeCheckPathDone
+      StrCmp $3 " " zcodeCheckPathDone
+      StrCmp $3 "\" zcodeCheckPathDone
+      StrCmp $0 "" zcodeCheckPathAbsolute
+    zcodeCheckPathAdvance:
+      StrCpy $3 $0
+      IntOp $1 $1 + 1
+      Goto zcodeCheckPathChar
+    zcodeCheckPathAbsolute:
+      StrCpy $0 "$INSTDIR\$R1"
+      StrLen $1 $INSTDIR
+      StrLen $3 $R1
+      IntOp $1 $1 + $3
+      IntOp $1 $1 + 1
+      StrLen $3 $0
+      StrCmp $1 $3 0 zcodeCheckPathDone
+      ; GetFullPathName 会因已被删除的条目失败；用字面组件约束路径，再检查实际属性。
+      ; 逐级检查实际属性，防止词法上在树内、实际却经过 junction 的路径被清理。
+      ${GetRoot} $0 $2
+      StrCmp $2 "" zcodeCheckPathDone
+      StrCpy $R3 "present"
+      StrCpy $4 "file"
+    zcodeCheckPathAttributes:
+      System::Call 'kernel32::GetFileAttributesW(w r0) i.r1 ?e'
+      Pop $R2
+      ${If} $1 == -1
+        ${If} $R2 != 2
+        ${AndIf} $R2 != 3
+          StrCpy $R3 "unsafe-path"
+          Goto zcodeCheckPathDone
+        ${EndIf}
+        ${If} $4 == "file"
+          StrCpy $R3 "missing"
+        ${EndIf}
+      ${Else}
+        IntOp $3 $1 & 0x400
+        ${If} $3 != 0
+          StrCpy $R3 "reparse-point"
+          Goto zcodeCheckPathDone
+        ${EndIf}
+        IntOp $3 $1 & 0x10
+        ${If} $4 == "file"
+        ${AndIf} $3 != 0
+          StrCpy $R3 "unsafe-path"
+          Goto zcodeCheckPathDone
+        ${EndIf}
+      ${EndIf}
+      ${GetParent} $0 $1
+      StrCmp $1 "" zcodeCheckPathDone
+      StrCmp $1 $0 zcodeCheckPathDone
+      ; 路径根以上没有安装目录；不能把裸盘符当成当前驱动器目录读取。
+      StrCmp $1 $2 zcodeCheckPathDone
+      StrCmp $1 "$2\" zcodeCheckPathDone
+      StrCpy $0 $1
+      StrCpy $4 "directory"
+      Goto zcodeCheckPathAttributes
+    zcodeCheckPathDone:
+  FunctionEnd
+
+  Var ZCodeOwnedCleanupIsUpdate
+
+  !macro customRemoveFiles
+    ; 修复：electron-builder 的 isUpdated 会覆盖 $R9；先保存模式，随后 $R9 专用于清单解码缓冲区。
+    StrCpy $ZCodeOwnedCleanupIsUpdate "0"
+    ${if} ${isUpdated}
+      StrCpy $ZCodeOwnedCleanupIsUpdate "1"
+    ${endIf}
+    ${if} $ZCodeOwnedCleanupIsUpdate == "0"
+      SetOutPath $TEMP
+    ${endIf}
+    !insertmacro customRemoveFilesDiagnosticsStart
+    StrCpy $R0 ""
+    StrCpy $R4 "validate"
+    StrCpy $R8 0
+    StrCpy $R9 0
+    StrCpy $R1 "${XCODE_INSTALL_MANIFEST_NAME}"
+    StrCpy $R5 0
     ClearErrors
-    FileOpen $R0 "$INSTDIR\${XCODE_INSTALL_MANIFEST_NAME}" r
-    IfErrors zcodeManifestMissing
-
-    zcodeManifestRead:
-      ClearErrors
-      FileRead $R0 $R1
-      IfErrors zcodeManifestClose
-      ; NSIS FileRead 保留行尾 CRLF；打包清单统一使用换行结尾，先去掉两个行尾字符。
-      StrCpy $R1 $R1 -2
-      StrCmp $R1 "" zcodeManifestRead
-
-      ; 拒绝绝对路径和 .. 前缀，避免损坏或篡改清单越界删除。
-      StrCpy $R2 $R1 1
-      StrCmp $R2 "\\" zcodeManifestRead
-      StrCmp $R2 "/" zcodeManifestRead
-      StrCpy $R2 $R1 2
-      StrCmp $R2 ".." zcodeManifestRead
-      StrCmp $R1 "${UNINSTALL_FILENAME}" zcodeManifestRead
-      ; 清单是当前打开的元数据，自引用条目不能当作普通载荷删除。
-      StrCmp $R1 "${XCODE_INSTALL_MANIFEST_NAME}" zcodeManifestRead
-      GetFullPathName $R2 "$INSTDIR\$R1"
-      StrCmp $R2 "$INSTDIR\$R1" 0 zcodeManifestRead
-
-      ; 当前版本卸载器与外层安装器是两个进程；逐项记录到卸载器日志，便于核对真正尝试删除的文件。
-      !ifdef BUILD_UNINSTALLER
-        !insertmacro ZCodeReportUninstallerStage "cleanup-file path=$R1"
-      !endif
-      ClearErrors
-      Delete "$INSTDIR\$R1"
-      IfErrors zcodeManifestDeleteFailed
-      Goto zcodeManifestRead
-
-    zcodeManifestDeleteFailed:
-      System::Call 'kernel32::GetLastError() i.R2'
-      FileClose $R0
-      !ifdef BUILD_UNINSTALLER
-          !insertmacro ZCodeReportUninstallerStage "cleanup-failed reason=delete-failed path=$R1 win32-error=$R2"
-      !endif
-      Abort "无法删除旧版本文件：$INSTDIR\$R1（Win32 错误 $R2）"
-
-    zcodeManifestClose:
-      FileClose $R0
-      Goto zcodeManifestDone
-
-    zcodeManifestMissing:
-      ; 首次从旧版本升级时没有清单，不能猜测所有权并删除用户文件。
-      !ifdef BUILD_UNINSTALLER
+    GetFullPathName $0 "$INSTDIR"
+    IfErrors zcodeOwnedBadManifest
+    StrCmp $0 "$INSTDIR" 0 zcodeOwnedBadManifest
+    ${GetRoot} "$INSTDIR" $0
+    StrCmp $0 "" zcodeOwnedBadManifest
+    StrCmp $0 "$INSTDIR" zcodeOwnedBadManifest
+    StrCmp "$0\" "$INSTDIR" zcodeOwnedBadManifest
+    StrCpy $0 $INSTDIR 1 -1
+    StrCmp $0 "\" zcodeOwnedBadManifest
+    Call ${XCODE_UNINSTALLER_FUNCTION_PREFIX}ZCodeCheckOwnedPath
+    ${If} $R3 == "missing"
+      ${if} $ZCodeOwnedCleanupIsUpdate == "1"
+        ; 仅确实缺少清单时保留历史安装的兼容行为。
         !insertmacro ZCodeReportUninstallerStage "cleanup-skipped reason=manifest-missing action=preserve"
-      !endif
-      ClearErrors
+        Goto zcodeOwnedCleanupComplete
+      ${endIf}
+      StrCpy $R3 "manifest-missing"
+    ${EndIf}
+    StrCmp $R3 "present" 0 zcodeOwnedCleanupFailed
+    ; 两遍共用同一个只读句柄；只共享读访问，防止验证后清单被修改或替换。
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\$R1", i 0x80000000, i 1, p 0, i 3, i 0, p 0) p.r0 ?e'
+    Pop $R2
+    ${If} $0 == -1
+      Goto zcodeOwnedBadManifestWithError
+    ${EndIf}
+    StrCpy $R0 $0
+    ClearErrors
+    FileSeek $R0 0 END $R6
+    IfErrors zcodeOwnedBadManifest
+    IntOp $0 ${NSIS_MAX_STRLEN} * 4
+    System::Alloc $0
+    Pop $R8
+    IntOp $0 ${NSIS_MAX_STRLEN} * 2
+    System::Alloc $0
+    Pop $R9
+    ${If} $R8 == 0
+    ${OrIf} $R9 == 0
+      Goto zcodeOwnedBadManifest
+    ${EndIf}
+    StrCpy $R5 ""
+    StrCpy $R7 0
 
-    zcodeManifestDone:
-      !ifdef BUILD_UNINSTALLER
-        !insertmacro customRemoveFilesDiagnosticsComplete
-      !endif
-  ${else}
-    ; 普通卸载仍保持 electron-builder 的全量删除语义；ownership 清单只约束覆盖更新。
-    SetOutPath $TEMP
-    RMDir /r $INSTDIR
-  ${endIf}
-!macroend
+    ; 修复：旧更新边读边删并跳过坏条目，可能带着部分清理的旧版本继续安装。
+    ; 两种模式都完整校验后才删除；只有普通卸载会再移除空目录和卸载元数据。
+    zcodeOwnedPass:
+      ClearErrors
+      FileSeek $R0 0 SET
+      IfErrors zcodeOwnedBadManifest
+    zcodeOwnedRead:
+      ClearErrors
+      FileSeek $R0 0 CUR $5
+      IfErrors zcodeOwnedBadManifest
+      FileRead $R0 $R1
+      IfErrors zcodeOwnedEndPass
+      FileSeek $R0 0 CUR $6
+      IfErrors zcodeOwnedBadManifest
+      ; FileRead 按系统代码页解码，只用它定位行尾，再按打包约定解码原始 UTF-8 字节。
+      IntOp $6 $6 - $5
+      IntOp $0 ${NSIS_MAX_STRLEN} * 4
+      ${If} $6 < 3
+      ${OrIf} $6 > $0
+        Goto zcodeOwnedBadManifest
+      ${EndIf}
+      FileSeek $R0 $5 SET
+      IfErrors zcodeOwnedBadManifest
+      System::Call 'kernel32::ReadFile(p R0, p R8, i r6, *i .r5, p 0) i.r0'
+      StrCmp $0 0 zcodeOwnedBadManifest
+      StrCmp $5 $6 0 zcodeOwnedBadManifest
+      IntOp $0 ${NSIS_MAX_STRLEN} - 1
+      System::Call 'kernel32::MultiByteToWideChar(i 65001, i 8, p R8, i r6, p R9, i r0) i.r5'
+      StrCmp $5 0 zcodeOwnedBadManifest
+      IntOp $6 $5 * 2
+      IntOp $6 $R9 + $6
+      System::Call '*$6(&i2 0)'
+      System::Call '*$R9(&w${NSIS_MAX_STRLEN} .R1)'
+      StrLen $0 $R1
+      StrCmp $0 $5 0 zcodeOwnedBadManifest
+      StrCpy $0 $R1 2 -2
+      StrCmp $0 "$\r$\n" 0 zcodeOwnedBadManifest
+      StrCpy $R1 $R1 -2
+      Call ${XCODE_UNINSTALLER_FUNCTION_PREFIX}ZCodeCheckOwnedPath
+      StrCmp $R3 "present" zcodeOwnedChecked
+      StrCmp $R3 "missing" 0 zcodeOwnedCleanupFailed
+    zcodeOwnedChecked:
+      StrCmp $R1 "${APP_EXECUTABLE_FILENAME}" 0 +2
+      StrCpy $R5 "1"
+      ; 卸载入口和清单留到最后；受管文件失败时用户可以重试。
+      StrCmp $R1 "${UNINSTALL_FILENAME}" zcodeOwnedRead
+      StrCmp $R1 "${XCODE_INSTALL_MANIFEST_NAME}" zcodeOwnedRead
+      StrCmp $R4 "validate" zcodeOwnedRead
+      StrCmp $R4 "prune" zcodeOwnedPrune
+      StrCmp $R3 "missing" zcodeOwnedRead
+      !insertmacro ZCodeReportUninstallerStage "cleanup-file path=$R1"
+      ${if} $ZCodeOwnedCleanupIsUpdate == "1"
+        ; 条目已拒绝通配符；保留更新时 NSIS 对只读受管文件的删除行为。
+        ClearErrors
+        Delete "$INSTDIR\$R1"
+        IfErrors 0 zcodeOwnedRead
+        System::Call 'kernel32::GetLastError() i.R2'
+        Goto zcodeOwnedDeleteFailed
+      ${endIf}
+      System::Call 'kernel32::DeleteFileW(w "$INSTDIR\$R1") i.r0 ?e'
+      Pop $R2
+      StrCmp $0 0 zcodeOwnedDeleteFailed
+      Goto zcodeOwnedRead
+    zcodeOwnedPrune:
+      StrCpy $0 "$INSTDIR\$R1"
+    zcodeOwnedPruneParent:
+      ${GetParent} $0 $1
+      StrCmp $1 "" zcodeOwnedRead
+      StrCmp $1 "$INSTDIR" zcodeOwnedRead
+      RMDir "$1"
+      StrCpy $0 $1
+      Goto zcodeOwnedPruneParent
+    zcodeOwnedEndPass:
+      ClearErrors
+      FileSeek $R0 0 CUR $0
+      IfErrors zcodeOwnedBadManifest
+      StrCmp $0 $R6 0 zcodeOwnedBadManifest
+      ${If} $R4 == "validate"
+        StrCmp $R5 "1" 0 zcodeOwnedBadManifest
+        ${if} $ZCodeOwnedCleanupIsUpdate == "1"
+          StrCpy $R4 "delete"
+          Goto zcodeOwnedPass
+        ${endIf}
+        Goto zcodeOwnedArtifact
+      ${ElseIf} $R4 == "delete"
+        ${if} $ZCodeOwnedCleanupIsUpdate == "0"
+          StrCpy $R4 "prune"
+          Goto zcodeOwnedPass
+        ${endIf}
+      ${EndIf}
+      FileClose $R0
+      StrCpy $R0 ""
+      System::Free $R8
+      System::Free $R9
+      StrCpy $R8 0
+      StrCpy $R9 0
+      StrCpy $R5 0
+      ${if} $ZCodeOwnedCleanupIsUpdate == "1"
+        Goto zcodeOwnedCleanupComplete
+      ${endIf}
+
+      ; 这些名称由 NSIS 在打包清单生成后写入安装树，不扫描其余内容。
+    zcodeOwnedArtifact:
+      ${Select} $R7
+        ${Case} 0
+          StrCpy $R1 "uninstallerIcon.ico"
+        ${Case} 1
+          StrCpy $R1 "resources\elevate.exe"
+        ${Case} 2
+          StrCpy $R1 "${XCODE_INSTALL_MANIFEST_NAME}"
+        ${Case} 3
+          StrCpy $R1 "${UNINSTALL_FILENAME}"
+        ${Default}
+          ${If} $R4 == "validate"
+            StrCpy $R7 0
+            StrCpy $R4 "delete"
+            Goto zcodeOwnedPass
+          ${EndIf}
+          Goto zcodeOwnedCleanupDone
+      ${EndSelect}
+      Call ${XCODE_UNINSTALLER_FUNCTION_PREFIX}ZCodeCheckOwnedPath
+      StrCmp $R3 "missing" zcodeOwnedNextArtifact
+      StrCmp $R3 "present" 0 zcodeOwnedCleanupFailed
+      StrCmp $R4 "validate" zcodeOwnedNextArtifact
+      ${If} $R7 == 2
+        ; 卸载器自身可能仍被占用；先备份小型清单，失败时保留原卸载入口可重试。
+        InitPluginsDir
+        System::Call 'kernel32::CopyFileW(w "$INSTDIR\$R1", w "$PLUGINSDIR\$R1", i 1) i.r0 ?e'
+        Pop $R2
+        ${If} $0 == 0
+          StrCpy $R3 "manifest-copy-failed"
+          Goto zcodeOwnedCleanupFailed
+        ${EndIf}
+      ${EndIf}
+      System::Call 'kernel32::DeleteFileW(w "$INSTDIR\$R1") i.r0 ?e'
+      Pop $R2
+      StrCmp $0 0 zcodeOwnedDeleteFailed
+      ${If} $R7 == 2
+        StrCpy $R5 1
+      ${EndIf}
+    zcodeOwnedNextArtifact:
+      ${If} $R4 != "validate"
+      ${AndIf} $R7 == 1
+        ; 只有已通过文件/父路径检查才尝试移除该目录；非空属于正常情况。
+        RMDir "$INSTDIR\resources"
+      ${EndIf}
+      IntOp $R7 $R7 + 1
+      Goto zcodeOwnedArtifact
+    zcodeOwnedDeleteFailed:
+      StrCpy $R3 "delete-failed"
+      Goto zcodeOwnedCleanupFailed
+    zcodeOwnedBadManifest:
+      StrCpy $R2 0
+    zcodeOwnedBadManifestWithError:
+      StrCpy $R3 "invalid-manifest"
+    zcodeOwnedCleanupFailed:
+      ${if} $ZCodeOwnedCleanupIsUpdate == "1"
+      ${andIf} $R4 == "validate"
+        StrCpy $R3 "invalid-manifest"
+      ${endIf}
+      ${If} $R0 != ""
+        FileClose $R0
+      ${EndIf}
+      ${If} $R8 != 0
+        System::Free $R8
+      ${EndIf}
+      ${If} $R9 != 0
+        System::Free $R9
+      ${EndIf}
+      !insertmacro ZCodeReportUninstallerStage "cleanup-failed reason=$R3 path=$R1 win32-error=$R2"
+      ${If} $R4 == "prune"
+      ${AndIf} $R5 == 1
+        ; 保留失败路径的诊断；仅在原路径仍安全且缺失时恢复清单。
+        Push $R1
+        Push $R2
+        Push $R3
+        StrCpy $R1 "${XCODE_INSTALL_MANIFEST_NAME}"
+        Call ${XCODE_UNINSTALLER_FUNCTION_PREFIX}ZCodeCheckOwnedPath
+        ${If} $R3 == "missing"
+          System::Call 'kernel32::CopyFileW(w "$PLUGINSDIR\$R1", w "$INSTDIR\$R1", i 1) i.r0 ?e'
+          Pop $R2
+          ${If} $0 == 0
+            !insertmacro ZCodeReportUninstallerStage "cleanup-manifest-restore-failed win32-error=$R2"
+          ${EndIf}
+        ${ElseIf} $R3 != "present"
+          !insertmacro ZCodeReportUninstallerStage "cleanup-manifest-restore-failed reason=$R3"
+        ${EndIf}
+        Pop $R3
+        Pop $R2
+        Pop $R1
+      ${EndIf}
+      SetErrorLevel 2
+      ${If} $LANGUAGE == 2052
+        Abort "无法安全卸载 ZCode：$R1（$R3，Win32 错误 $R2）"
+      ${Else}
+        Abort "ZCode could not uninstall safely: $R1 ($R3, Win32 error $R2)"
+      ${EndIf}
+    zcodeOwnedCleanupDone:
+      RMDir "$INSTDIR"
+    zcodeOwnedCleanupComplete:
+      ClearErrors
+      !insertmacro customRemoveFilesDiagnosticsComplete
+  !macroend
+!endif
 
 !ifndef BUILD_UNINSTALLER
   Var ZCodeInstallerLogPath
@@ -315,11 +594,11 @@
   Var XCodeCleanupBackup
   Var XCodeCleanupMode
   Var XCodeCleanupFailed
-  Var XCodeCleanupManifest
-  Var XCodeCleanupManifestHasSelf
+  Var ZCodeCleanupManifest
+  Var ZCodeCleanupManifestHasSelf
 
   ; 修复原因：PowerShell 或 Add-Type 被禁用时不能阻断已退出应用的更新；随包 helper 按路径验证句柄。
-  !macro XCodeStopPreviousInstallProcesses
+  !macro ZCodeStopPreviousInstallProcesses
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     ; CR-01 修复原因：普通 NSIS 只有 APP_64/APP_ARM64（压缩包路径），没有 APP_DIR_*；
@@ -333,7 +612,7 @@
     Pop $R2
     StrCmp $R1 "0" zcodePreviousProcessesStopped
     !insertmacro ZCodeReportInstallerStage "process-cleanup-failed exit-code=$R1 install-dir=$installationDir details=$R2"
-    !insertmacro XCodeCleanupErrorMessage "无法验证或关闭旧版本进程，安装已停止。请关闭 XCode 后重试。进程信息：$R2" "Cannot verify or close previous-version processes. Setup stopped. Close XCode and retry. Process details: $R2"
+    !insertmacro XCodeCleanupErrorMessage "无法验证或关闭旧版本进程，安装已停止。请关闭 ZCode 后重试。进程信息：$R2" "Cannot verify or close previous-version processes. Setup stopped. Close ZCode and retry. Process details: $R2"
     SetErrorLevel 2
     Quit
     zcodePreviousProcessesStopped:
@@ -343,19 +622,25 @@
   ; 旧卸载器已删除的文件不会自行恢复。新安装器在调用旧代码前尽力保存受管文件，
   ; 只有完整备份才能用于清理失败后的恢复；备份失败不阻断安装。
   ; 自定义 include 先于 common.nsh；延迟展开，确保卸载器名称已定义，避免正式打包 warning 6000。
-  !macro XCodeDefineCleanupSnapshot
-  Function XCodeCleanupSnapshot
+  !macro ZCodeDefineCleanupSnapshot
+  Function ZCodeCleanupSnapshot
     Push $R0
     Push $R1
     Push $R2
     Push $R3
     Push $R4
     Push $R5
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    Push $4
+    StrCpy $4 0
     StrCpy $R5 ""
     StrCpy $XCodeCleanupFailed "0"
     StrCmp $XCodeCleanupMode "restore" zcodeSnapshotRead
     StrCpy $XCodeCleanupBackup ""
-    StrCpy $XCodeCleanupManifestHasSelf "0"
+    StrCpy $ZCodeCleanupManifestHasSelf "0"
     IfFileExists "$XCodeCleanupSource\${XCODE_INSTALL_MANIFEST_NAME}" 0 zcodeSnapshotDone
     ${GetParent} $XCodeCleanupSource $R0
     ClearErrors
@@ -367,29 +652,61 @@
     System::Call 'kernel32::CopyFileW(w "$XCodeCleanupSource\${XCODE_INSTALL_MANIFEST_NAME}", w "$XCodeCleanupBackup\${XCODE_INSTALL_MANIFEST_NAME}", i 1) i.R3 ?e'
     Pop $R4
     StrCmp $R3 "0" zcodeSnapshotFailed
-    GetTempFileName $XCodeCleanupManifest "$XCodeCleanupBackup"
+    GetTempFileName $ZCodeCleanupManifest "$XCodeCleanupBackup"
     IfErrors zcodeSnapshotFailed
-    FileOpen $R5 "$XCodeCleanupManifest" w
+    FileOpen $R5 "$ZCodeCleanupManifest" w
     IfErrors zcodeSnapshotFailed
+    IntOp $0 ${NSIS_MAX_STRLEN} * 4
+    System::Alloc $0
+    Pop $4
+    StrCmp $4 0 zcodeSnapshotFailed
 
     zcodeSnapshotRead:
       StrCmp $XCodeCleanupBackup "" zcodeSnapshotDone
       ClearErrors
       FileOpen $R0 "$XCodeCleanupBackup\${XCODE_INSTALL_MANIFEST_NAME}" r
       IfErrors zcodeSnapshotFailed
+      FileSeek $R0 0 END $3
+      IfErrors zcodeSnapshotFailedClose
+      FileSeek $R0 0 SET
+      IfErrors zcodeSnapshotFailedClose
     zcodeSnapshotNext:
       ClearErrors
+      FileSeek $R0 0 CUR $1
+      IfErrors zcodeSnapshotFailedClose
       FileRead $R0 $R1
-      IfErrors zcodeSnapshotClose
+      IfErrors zcodeSnapshotEof
+      ; 兼容旧清单时只移除自引用，不能补齐坏行或按系统代码页改写 UTF-8 文件名。
+      StrCpy $R2 $R1 2 -2
+      StrCmp $R2 "$\r$\n" 0 zcodeSnapshotFailedClose
       StrCpy $R1 $R1 -2
-      StrCmp $R1 "" zcodeSnapshotNext
+      StrCmp $R1 "" zcodeSnapshotFailedClose
       StrCmp $XCodeCleanupMode "restore" zcodeSnapshotValidateEntry
       StrCmp $R1 "${XCODE_INSTALL_MANIFEST_NAME}" zcodeSnapshotSelfEntry
-      FileWrite $R5 "$R1$\r$\n"
+      FileSeek $R0 0 CUR $2
       IfErrors zcodeSnapshotFailedClose
+      IntOp $2 $2 - $1
+      IntOp $0 ${NSIS_MAX_STRLEN} * 4
+      ${If} $2 < 3
+      ${OrIf} $2 > $0
+        Goto zcodeSnapshotFailedClose
+      ${EndIf}
+      FileSeek $R0 $1 SET
+      IfErrors zcodeSnapshotFailedClose
+      System::Call 'kernel32::ReadFile(p R0, p r4, i r2, *i .r1, p 0) i.r0'
+      StrCmp $0 0 zcodeSnapshotFailedClose
+      StrCmp $1 $2 0 zcodeSnapshotFailedClose
+      System::Call 'kernel32::WriteFile(p R5, p r4, i r2, *i .r1, p 0) i.r0'
+      StrCmp $0 0 zcodeSnapshotFailedClose
+      StrCmp $1 $2 0 zcodeSnapshotFailedClose
       Goto zcodeSnapshotValidateEntry
+    zcodeSnapshotEof:
+      ClearErrors
+      FileSeek $R0 0 CUR $0
+      IfErrors zcodeSnapshotFailedClose
+      StrCmp $0 $3 zcodeSnapshotClose zcodeSnapshotFailedClose
     zcodeSnapshotSelfEntry:
-      StrCpy $XCodeCleanupManifestHasSelf "1"
+      StrCpy $ZCodeCleanupManifestHasSelf "1"
       Goto zcodeSnapshotNext
     zcodeSnapshotFailedClose:
       StrCpy $XCodeCleanupFailed "1"
@@ -456,9 +773,9 @@
       FileClose $R5
       StrCpy $R5 ""
       StrCmp $XCodeCleanupFailed "1" zcodeSnapshotDone
-      StrCmp $XCodeCleanupManifestHasSelf "1" 0 zcodeSnapshotDone
+      StrCmp $ZCodeCleanupManifestHasSelf "1" 0 zcodeSnapshotDone
       ; 旧卸载器也会删除打开中的清单。完整备份后，仅原子移除自引用项供旧代码读取。
-      System::Call 'kernel32::MoveFileExW(w "$XCodeCleanupManifest", w "$XCodeCleanupSource\${XCODE_INSTALL_MANIFEST_NAME}", i 9) i.R3 ?e'
+      System::Call 'kernel32::MoveFileExW(w "$ZCodeCleanupManifest", w "$XCodeCleanupSource\${XCODE_INSTALL_MANIFEST_NAME}", i 9) i.R3 ?e'
       Pop $R4
       StrCmp $R3 "0" zcodeSnapshotFailed zcodeSnapshotDone
     zcodeSnapshotRestoreManifest:
@@ -471,7 +788,14 @@
     zcodeSnapshotDone:
       StrCmp $R5 "" +2
         FileClose $R5
+      StrCmp $4 0 +2
+        System::Free $4
       !insertmacro ZCodeReportInstallerStage "cleanup-$XCodeCleanupMode-completed failed=$XCodeCleanupFailed backup=$XCodeCleanupBackup"
+      Pop $4
+      Pop $3
+      Pop $2
+      Pop $1
+      Pop $0
       Pop $R5
       Pop $R4
       Pop $R3
@@ -483,9 +807,9 @@
 
   !macro customOldUninstallPrepare
     StrCpy $XCodeCleanupSource "$installationDir"
-    !insertmacro XCodeStopPreviousInstallProcesses
+    !insertmacro ZCodeStopPreviousInstallProcesses
     StrCpy $XCodeCleanupMode "backup"
-    Call XCodeCleanupSnapshot
+    Call ZCodeCleanupSnapshot
     ${If} $XCodeCleanupFailed == "1"
       ; 修复原因：备份是可选保护；失败时弃用半份备份，避免旧卸载失败后误用它恢复。
       !insertmacro ZCodeReportInstallerStage "cleanup-backup-skipped path=$XCodeCleanupBackup"
@@ -522,12 +846,12 @@
     zcodeRetryExhaustedDone:
   !macroend
 
-  Function XCodeFinishOldUninstall
+  Function ZCodeFinishOldUninstall
     ${If} $R0 != 0
       ; 修复原因：没有完整备份时不能用半份文件恢复，旧卸载失败仍由原流程报告。
       StrCmp $XCodeCleanupBackup "" zcodeFinishOldUninstallDone
       StrCpy $XCodeCleanupMode "restore"
-      Call XCodeCleanupSnapshot
+      Call ZCodeCleanupSnapshot
       ${If} $XCodeCleanupFailed == "1"
         !insertmacro XCodeCleanupErrorMessage "旧版本文件恢复失败，备份已保留：$XCodeCleanupBackup。详细日志：$ZCodeInstallerLogPath" "Cannot restore the previous version. Backup retained: $XCodeCleanupBackup. Log: $ZCodeInstallerLogPath"
         Return
@@ -546,17 +870,17 @@
   FunctionEnd
 
   !macro customUnInstallCheck
-    Call XCodeFinishOldUninstall
+    Call ZCodeFinishOldUninstall
     ; handleUninstallResult 会把旧卸载器的退出码放在 $R0；失败时显示清理诊断，
     ; 不再复用 appCannotBeClosed（该文案只适用于进程占用）。
     ${if} $R0 != 0
-      ; 静默自动更新无人值守，未设置 /SD 的模态框会一直等待用户点击，
+      ; 修复原因：静默自动更新无人值守，未设置 /SD 的模态框会一直等待用户点击，
       ; 使明确的退出码无法返回 electron-updater。静默时自动采用 IDOK，交互时仍显示提示。
       SetDetailsPrint listonly
       DetailPrint "XCode: cleanup-failed exit-code=$R0"
-        Call ZCodeShowUninstallerCleanupDetails
-        ; 最终错误也沿用安装器语言，避免英文 Retry/Cancel 之后固定切回中文。
-        !insertmacro XCodeCleanupErrorMessage "旧版本清理失败（错误码 $R0）。可能是文件被占用、权限不足或磁盘空间不足。详细日志：${XCODE_UNINSTALLER_LOG_PATH}" "Previous version cleanup failed (exit code $R0). Files may be in use, permissions may be insufficient, or disk space may be low. Log: ${XCODE_UNINSTALLER_LOG_PATH}"
+      Call ZCodeShowUninstallerCleanupDetails
+      ; 最终错误也沿用安装器语言，避免英文 Retry/Cancel 之后固定切回中文。
+      !insertmacro XCodeCleanupErrorMessage "旧版本清理失败（错误码 $R0）。可能是文件被占用、权限不足或磁盘空间不足。详细日志：${XCODE_UNINSTALLER_LOG_PATH}" "Previous version cleanup failed (exit code $R0). Files may be in use, permissions may be insufficient, or disk space may be low. Log: ${XCODE_UNINSTALLER_LOG_PATH}"
       SetErrorLevel 2
       Quit
     ${endif}
@@ -569,11 +893,11 @@
   !macroend
 !endif
 
-!define XCODE_INSTALL_DIR_BACK_BUTTON_WIDTH 180
+!define ZCODE_INSTALL_DIR_BACK_BUTTON_WIDTH 180
 
 !macro customHeader
   !ifndef BUILD_UNINSTALLER
-    !insertmacro XCodeDefineCleanupSnapshot
+    !insertmacro ZCodeDefineCleanupSnapshot
     ; 修复原因：异步生成的 header 可能先 include 本文件，再注册 UAC 插件目录。
     ; 在 customHeader 展开函数，确保插件已注册；preInit 仍调用同一函数和真实 UAC 判据。
     Function ZCodeInitializeInstallerLog
@@ -607,11 +931,11 @@
       Pop $R0
     FunctionEnd
 
-    ; electron-builder 的 common.nsh 先设置 ShowInstDetails nevershow；
+    ; 修复原因：electron-builder 的 common.nsh 先设置 ShowInstDetails nevershow；
     ; hide 在该模板组合下仍可能留下空白列表且没有可展开入口，因此直接常显阶段详情。
     ShowInstDetails show
     !ifdef allowToChangeInstallationDirectory
-      ; electron-builder 已在 assistedInstaller.nsh 中用该开关生成安装目录页面，
+      ; 修复原因：electron-builder 已在 assistedInstaller.nsh 中用该开关生成安装目录页面，
       ; 但 installUtil.nsh 随后还会用它禁止无 --updated 的手动覆盖保留快捷方式，导致旧卸载器
       ; 调用 UninstShortcut 注销开始菜单固定项。页面生成后撤掉开关，让自动更新和手动覆盖
       ; 在同一安装目录覆盖时都通过 KeepShortcuts 保留同一个 .lnk。
@@ -621,7 +945,7 @@
 !macroend
 
 !ifndef BUILD_UNINSTALLER
-  ; electron-builder 会先编译卸载器，但快捷方式目标读取只在安装更新流程中调用。
+  ; 修复原因：electron-builder 会先编译卸载器，但快捷方式目标读取只在安装更新流程中调用。
   ; 若把函数带入卸载器，NSIS 会产生 6010 未引用告警，并在 /WX 下直接中断 Windows CI。
   Function ZCodeReadShortcutTarget
     Exch $R9
@@ -629,17 +953,17 @@
     Push $R2
 
     StrCpy $R2 ""
-    System::Call 'Kernel32::SetEnvironmentVariableW(w "XCODE_SHORTCUT_PATH", w "$R9") i.R1'
+    System::Call 'Kernel32::SetEnvironmentVariableW(w "ZCODE_SHORTCUT_PATH", w "$R9") i.R1'
     StrCmp $R1 "0" zcodeReadShortcutTargetDone 0
 
-    nsExec::ExecToStack /TIMEOUT=5000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "[Console]::Out.Write(([Activator]::CreateInstance([type]::GetTypeFromProgID('WScript.Shell'))).CreateShortcut([Environment]::GetEnvironmentVariable('XCODE_SHORTCUT_PATH')).TargetPath)"`
+    nsExec::ExecToStack /TIMEOUT=5000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "[Console]::Out.Write(([Activator]::CreateInstance([type]::GetTypeFromProgID('WScript.Shell'))).CreateShortcut([Environment]::GetEnvironmentVariable('ZCODE_SHORTCUT_PATH')).TargetPath)"`
     Pop $R1
     Pop $R2
     StrCmp $R1 "0" zcodeReadShortcutTargetDone 0
     StrCpy $R2 ""
 
     zcodeReadShortcutTargetDone:
-      System::Call 'Kernel32::SetEnvironmentVariableW(w "XCODE_SHORTCUT_PATH", p 0) i.R1'
+      System::Call 'Kernel32::SetEnvironmentVariableW(w "ZCODE_SHORTCUT_PATH", p 0) i.R1'
       StrCpy $R9 "$R2"
       Pop $R2
       Pop $R1
@@ -654,7 +978,7 @@
     Pop $R0
     StrCmp $R0 "$appExe" ${LABEL_PREFIX}Done 0
 
-    ; 历史版本可能留下指向已移动 exe 的 .lnk，但无条件覆盖正确快捷方式会让
+    ; 修复原因：历史版本可能留下指向已移动 exe 的 .lnk，但无条件覆盖正确快捷方式会让
     ; 部分 Windows 11 丢失“所有应用”索引或用户固定关系，因此只修复目标不一致的项。
     ClearErrors
     CreateShortCut "${SHORTCUT_PATH}" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
@@ -665,7 +989,7 @@
       Goto ${LABEL_PREFIX}Done
     ${LABEL_PREFIX}Succeeded:
       WinShell::SetLnkAUMI "${SHORTCUT_PATH}" "${APP_ID}"
-      ; 重写后的 .lnk 必须在最后一次写入后通知 Shell，避免开始菜单继续使用旧索引。
+      ; 修复后的 .lnk 必须在最后一次写入后通知 Shell，避免开始菜单继续使用旧索引。
       System::Call 'Shell32::SHChangeNotify(i 0x00002000, i 0x0005, w "${SHORTCUT_PATH}", p 0)'
     ${LABEL_PREFIX}Done:
   ${endIf}
@@ -686,7 +1010,7 @@
     !endif
   ${endIf}
 
-  ; 手动覆盖没有 --updated，继承旧快捷方式时仍需检查目标；首次安装没有旧项，
+  ; 修复原因：手动覆盖没有 --updated，继承旧快捷方式时仍需检查目标；首次安装没有旧项，
   ; 不应额外启动 PowerShell。用户已删除的快捷方式也不会重建。
   ; assisted installer 完成页始终直接运行本次安装落盘的 exe。
   ; 修复原因：安装信息键的 InstallLocation 用于旧卸载器路径解析；卸载注册表键也写入相同值，
@@ -715,13 +1039,13 @@
 
     IntOp $7 $5 - $3
     IntOp $8 $6 - $4
-    IntCmp $7 ${XCODE_INSTALL_DIR_BACK_BUTTON_WIDTH} zcodeResizeInstallDirBackButtonDone zcodeResizeInstallDirBackButtonResize zcodeResizeInstallDirBackButtonDone
+    IntCmp $7 ${ZCODE_INSTALL_DIR_BACK_BUTTON_WIDTH} zcodeResizeInstallDirBackButtonDone zcodeResizeInstallDirBackButtonResize zcodeResizeInstallDirBackButtonDone
 
     zcodeResizeInstallDirBackButtonResize:
-      ; 阻断页把“上一步”改成中文动作文案，NSIS 默认按钮宽度可能裁掉文字。
+      ; 修复原因：阻断页把“上一步”改成中文动作文案，NSIS 默认按钮宽度可能裁掉文字。
       ; 保持右边缘不动向左扩宽，避免和右侧“安装/取消”按钮重叠。
-      IntOp $3 $5 - ${XCODE_INSTALL_DIR_BACK_BUTTON_WIDTH}
-      System::Call "user32::MoveWindow(p r1, i r3, i r4, i ${XCODE_INSTALL_DIR_BACK_BUTTON_WIDTH}, i r8, i 1)"
+      IntOp $3 $5 - ${ZCODE_INSTALL_DIR_BACK_BUTTON_WIDTH}
+      System::Call "user32::MoveWindow(p r1, i r3, i r4, i ${ZCODE_INSTALL_DIR_BACK_BUTTON_WIDTH}, i r8, i 1)"
 
     zcodeResizeInstallDirBackButtonDone:
   FunctionEnd
@@ -771,7 +1095,7 @@
     Call ZCodeDetectPreviousUninstallerCapabilities
     StrCmp $ZCodePreviousUninstallerSupportsManifest "1" zcodeInstallDirDataBlockSkip
 
-    ;  用户可能把数据存储目录放进安装目录，Windows 更新覆盖安装目录时会清掉 .zcode。
+    ; Bugfix: 用户可能把数据存储目录放进安装目录，Windows 更新覆盖安装目录时会清掉 .zcode。
     ; assisted installer 会把不含应用名的选择目录补成 "$INSTDIR\${APP_FILENAME}"，所以这里按相同规则计算最终安装目录。
     ${StrContains} $R1 "${APP_FILENAME}" "$INSTDIR"
     StrCmp $R1 "" 0 zcodeInstallDirDataBlockUseSelectedDir
@@ -782,7 +1106,7 @@
       StrCpy $R0 "$INSTDIR"
 
     zcodeInstallDirDataBlockCheckDir:
-      ; 旧阻断只检查最终安装目录直属的 .zcode，漏掉 data\.zcode 等子目录数据。
+      ; 修复原因：旧阻断只检查最终安装目录直属的 .zcode，漏掉 data\.zcode 等子目录数据。
       ; 安装器覆盖安装时会管理整个安装目录树，递归命中任意 .zcode 都必须阻断。
       Push "$R0"
       Call ZCodeFindNestedDataDir
@@ -791,7 +1115,7 @@
     zcodeInstallDirDataBlockFound:
       IfSilent zcodeInstallDirDataBlockSilent
 
-      !insertmacro MUI_HEADER_TEXT "需要修改安装目录" "当前安装目录或其子目录包含 XCode 数据目录"
+      !insertmacro MUI_HEADER_TEXT "需要修改安装目录" "当前安装目录或其子目录包含 ZCode 数据目录"
       nsDialogs::Create 1018
       Pop $0
       StrCmp $0 error zcodeInstallDirDataBlockDialogFailed 0
@@ -825,7 +1149,7 @@
   FunctionEnd
 
   Function ZCodeBlockInstallDirContainsDataLeave
-    ; 阻断页的下一步按钮已禁用，但自动化或系统快捷键仍可能触发下一页。
+    ; 修复原因：阻断页的下一步按钮已禁用，但自动化或系统快捷键仍可能触发下一页。
     ; leave 回调只处理继续前进的路径，这里强制留在当前页，确保用户只能返回修改安装目录。
     Abort
   FunctionEnd

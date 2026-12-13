@@ -8522,17 +8522,14 @@ describe("dynamic workflow run service — 留白（FillWorkflowHole）", () => 
     ).toMatchObject({ phaseNames: ["准备", "裁决", "复核"] });
   });
 
-  it("函数体里可以跑种子脚本没有的命令：world.run 的授权只在编译期，driver 没有第二份名单", async () => {
-    // 回归：driver 曾持有 launch 时从种子脚本收集的 declaredRunCommands，补全编译的是有效脚本、
-    // driver 手里却还是种子那份，函数体里第一次出现的 `world.run("echo", …)` 被当"接线错误"拒掉，
-    // 整个 run 因此失败（workflow-world-read.ts 文件头第 2 条；authoring.md「Running commands」）。
-    const ran: string[] = [];
+  /** 把跑到执行端口的命令名记下来、一律成功返回 `hi\n` 的端口：两个「补全带进 world.run」的用例共用。 */
+  function echoExecutionPort(ran: string[]): ExecutionPort {
     const stream = (text: string) => ({
       text,
       bytes: Buffer.byteLength(text, "utf8"),
       truncated: false,
     });
-    const executionPort: ExecutionPort = {
+    return {
       run: async (request) => {
         ran.push(request.command.mode === "argv" ? request.command.file : request.command.command);
         return {
@@ -8548,7 +8545,15 @@ describe("dynamic workflow run service — 留白（FillWorkflowHole）", () => 
         } as never;
       },
     };
-    const harness = makeHarness({ executionPort });
+  }
+
+  it("函数体里可以跑种子脚本没有的命令：补全时授权表与 askSpecs 一起换成有效脚本的，引擎不把它当未声明拒绝", async () => {
+    // 回归：driver 曾持有 launch 时从种子脚本收集的 declaredRunCommands，补全编译的是有效脚本、
+    // driver 手里却还是种子那份，函数体里第一次出现的 `world.run("echo", …)` 被当"接线错误"拒掉，
+    // 整个 run 因此失败。现在表是编译产物的一部分，fillHole 与 askSpecs、sitePhases 同一步换表
+    // （engine-world.ts 的准入核验；authoring.md「Running commands」）。
+    const ran: string[] = [];
+    const harness = makeHarness({ executionPort: echoExecutionPort(ran) });
     const runId = await submitAndReachHole(harness, "hole-body-new-command");
     const result = await fill(
       harness,
@@ -8560,6 +8565,64 @@ describe("dynamic workflow run service — 留白（FillWorkflowHole）", () => 
     const done = await harness.service.getTask(runId);
     expect(done?.status).toBe("completed");
     expect(done?.output).toBe("hi");
+    expect(ran).toEqual(["echo"]);
+  });
+
+  it("补全带进来的 world.run 在 cancel 后 resume 也放行：授权表按有效脚本重算，那条命令从 journal 回放、不再执行", async () => {
+    // 回归：resume 用 run 行里的有效脚本重编（补全时 fillHole 已把它写回），函数体里的站点才在授权
+    // 表里。核验排在查 journal 之前：表要是还停在种子那份，已完成的命令节点会被当成未声明拒绝，
+    // 整个 run 以 UndeclaredWorldRun 失败。
+    const SECOND = holeSiteId("复核");
+    const ran: string[] = [];
+    const harness = makeHarness({ executionPort: echoExecutionPort(ran) });
+    const runId = await submitRun(harness, {
+      cwd: TEST_CWD,
+      parentSessionId: HARNESS_PARENT_SESSION,
+      phaseNames: ["准备", "裁决", "复核"],
+      scriptText: [
+        'phase("准备");',
+        'const a = await agent("worker").ask<{ text: string }>("do the thing");',
+        'const v = await hole<string>("裁决", `decide on ${a.text}`);',
+        'const w = await hole<string>("复核", `check ${v}`);',
+        "return `${v}/${w}`;",
+      ].join("\n"),
+      trace: traceFor("hole-fill-run-resume"),
+    });
+    const reached = () =>
+      harness.runEvents.filter(
+        (event) => event.runId === runId && event.eventType === "hole-reached",
+      ).length;
+    await vi.waitFor(() => {
+      expect(reached()).toBe(1);
+    });
+    const filled = await fill(
+      harness,
+      runId,
+      ['const r = await world.run("echo", ["hi"]);', "return r.stdout.trim();"].join("\n"),
+    );
+    expect(filled).toMatchObject({ ok: true });
+    // 第一世：命令执行一次，run 停在第二处留白。
+    await vi.waitFor(() => {
+      expect(reached()).toBe(2);
+    });
+    expect(ran).toEqual(["echo"]);
+
+    await harness.service.cancel(runId);
+    await settle(harness, runId);
+    expect((await harness.service.getTask(runId))?.status).toBe("cancelled");
+
+    const resumed = await harness.service.resume(runId);
+    expect(resumed).toMatchObject({ ok: true, runId });
+    // 第二世：函数体内联执行，那条 world.run 从 journal 回放（端口没有被再碰），run 再次停在第二处留白。
+    await vi.waitFor(() => {
+      expect(reached()).toBe(3);
+    });
+    expect(ran).toEqual(["echo"]);
+    await fill(harness, runId, 'return "ok";', SECOND);
+    await settle(harness, runId);
+    const done = await harness.service.getTask(runId);
+    expect(done?.status).toBe("completed");
+    expect(done?.output).toBe("hi/ok");
     expect(ran).toEqual(["echo"]);
   });
 

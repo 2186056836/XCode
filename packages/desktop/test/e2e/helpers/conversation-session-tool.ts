@@ -2,7 +2,9 @@ import {
   TID_CHAT_ASSISTANT_HISTORY_CONTENT,
   TID_CHAT_ASSISTANT_HISTORY_TRIGGER,
   TID_CHAT_ASSISTANT_MESSAGE,
-} from "@zcode/shared";
+  TID_CHAT_TOOL_CALL_BLOCK,
+  testId,
+} from "@zcode/shared/test-ids";
 import {
   getLatestUpstreamToolResultByToolCallId,
   type UpstreamToolResultSnapshot,

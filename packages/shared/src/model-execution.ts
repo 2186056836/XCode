@@ -33,6 +33,11 @@ export const modelExecutionSchema = z
           .regex(/^[a-f0-9]{64}$/)
           .optional(),
         headers: z.record(z.string().min(1), z.string().min(1)).optional(),
+        /**
+         * XCode fork：Host 下发的官方 UA（版本为官方平台最新版本）。只供官方网关模型请求使用，
+         * CLI 仅在本次执行的端点已锁定官方 UA 时采用，不改变其它端点的 UA。
+         */
+        sourceUserAgent: z.string().trim().min(1).optional(),
       })
       .strict()
       .optional(),

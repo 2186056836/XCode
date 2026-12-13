@@ -18,6 +18,7 @@ import type {
   ModelStatusSink,
   ModelStreamEvent,
   ModelTextResult,
+  ModelToolContract,
 } from "@zcode/contracts";
 import type { RegistryModelConfig, RegistryProviderConfig } from "@zcode/provider";
 import {
@@ -36,7 +37,11 @@ import { resolveRetryOptionsForBudget } from "./retry-budget.js";
 import { DEFAULT_MODEL_STREAM_IDLE_TIMEOUT_MS } from "./stream-idle-timeout.js";
 import { runGenerateText } from "./runner-generate.js";
 import { runStreamText } from "./runner-stream.js";
-import { normalizeReasoningHistory } from "./reasoning-history-normalization.js";
+import {
+  normalizeGoogleReplayHistory,
+  normalizeOpenAiReasoningHistory,
+  normalizeReasoningHistory,
+} from "./reasoning-history-normalization.js";
 import {
   defaultRuntime,
   type AiSdkModelRuntime,
@@ -63,6 +68,7 @@ export interface AiSdkModelAdapterOptions {
   transport?: typeof globalThis.fetch;
   observeTransport?: (transport: typeof globalThis.fetch) => typeof globalThis.fetch;
   defaultHeaders?: AiSdkModelExecutionConfig["defaultHeaders"];
+  officialUserAgent?: AiSdkModelExecutionConfig["officialUserAgent"];
   requestSecurityState?: ModelRequestSecurityState;
   endpointRoutingPort?: import("@zcode/contracts").ProviderEndpointRoutingPort;
   network?: AiSdkNetworkConfig;
@@ -101,6 +107,7 @@ export class AiSdkModelAdapter {
     this.execution = new AiSdkModelExecution(
       {
         defaultHeaders: options.defaultHeaders,
+        ...(options.officialUserAgent ? { officialUserAgent: options.officialUserAgent } : {}),
         ...(options.endpointRoutingPort
           ? { endpointRoutingPort: options.endpointRoutingPort }
           : {}),
@@ -187,13 +194,12 @@ export class AiSdkModelAdapter {
         options.providerConfig.access.type === "zhipu-account" &&
         (options.providerConfig.access.mode === "off-peak" ||
           options.providerConfig.access.mode === "highspeed");
-      // 调用级 runtime header Port 只服务绑定完整 Account Access 的账号型 Model；
-      // 普通 API-key Model 若也消费该 Port，会把静态鉴权误送到 Host 刷新并在请求前失败。
+      // 账号型模型通过调用级 Port 刷新凭据；普通 API-key 模型只消费 host 返回的出口快照。
       // 派生模式保留执行作用域票据/卡身份；Off-Peak 的 PAT 仍逐请求向原账号 owner 刷新。
       // XCode fork：Qoder / CodeBuddy 是多账号供应商，但没有 execution-scope 鉴权源。
       // 把 host 的 per-attempt 回调接上，用它做账号轮询（host 返回选中账号的
       // apiKey + Qoder 身份头；失败换号由 AccountRotationRetry 驱动）。
-      // 普通 api-key 供应商不接：host 没有可返回的材料，接了只会把静态鉴权误送刷新。
+      // 普通 api-key 供应商由下面的 providerEgressEligible 接入，host 不替换其静态鉴权。
       // zai / bigmodel 的 Coding Plan 账号（zhipu-account）本来就走上面的 runtime-header
       // 分支，回调已在位，因此同样受账号轮询驱动；换号与否由 host 按请求判定。
       const accountRotationEligible =
@@ -203,7 +209,6 @@ export class AiSdkModelAdapter {
         contextRefreshRuntimeHeadersBeforeAttempt !== undefined;
       const providerEgressEligible = shouldAttachProviderEgressRefresh({
         accessType: options.providerConfig.access.type,
-        proxy: options.providerConfig.api?.proxy,
         hasRuntimeHeadersPort: contextRefreshRuntimeHeadersBeforeAttempt !== undefined,
       });
       const refreshRuntimeHeadersBeforeAttempt = requestAuthRequired
@@ -347,7 +352,7 @@ export class AiSdkModelAdapter {
     resolved: ResolvedAiSdkModel,
     resolveModel: () => ResolvedAiSdkModel,
   ): Promise<ModelTextResult> {
-    const projectedRequest = projectRequestHistory(request, resolved);
+    const projectedRequest = this.projectLogicalRequest(request, resolved);
     return runGenerateText({
       debugDir: this.debugDir,
       env: this.env,
@@ -367,7 +372,7 @@ export class AiSdkModelAdapter {
     resolved: ResolvedAiSdkModel,
     resolveModel: () => ResolvedAiSdkModel,
   ): AsyncGenerator<ModelStreamEvent> {
-    const projectedRequest = projectRequestHistory(request, resolved);
+    const projectedRequest = this.projectLogicalRequest(request, resolved);
     yield* runStreamText({
       debugDir: this.debugDir,
       env: this.env,
@@ -383,29 +388,26 @@ export class AiSdkModelAdapter {
       modelIoFullRetentionEnabled: this.modelIoFullRetentionEnabled,
     });
   }
+
+  /** 逻辑请求入口：每次逻辑请求只投影一次，adapter 内的物理重试复用这份结果。 */
+  private projectLogicalRequest(
+    request: AiSdkModelTextRequest,
+    resolved: ResolvedAiSdkModel,
+  ): AiSdkModelTextRequest {
+    return projectRequestHistory(toWellFormedModelRequest(request, this.logger), resolved);
+  }
 }
 
 /**
- * 无账号供应商是否要接入 host 的 per-attempt 回调。
- *
- * 背景：Qoder / CodeBuddy 靠 `requestProfile` 判定是否接入，OpenCode Free / Kilo Free
- * 这类免费供应商没有账号，但可以配 provider 级出口策略（轮询 / 随机）。不接入的话，
- * host 侧 `resolveConnectionEgress` 永远不会执行，「使用详情」只能显示「跟随全局」，
- * 看不出请求实际从哪个池出站。
- *
- * host 对这类供应商返回的 requestAuth 只带出口记账字段（没有 apiKey），adapter 拿到后
- * 仍用 provider config 的静态鉴权发请求，因此接入不会污染鉴权。
+ * 普通供应商也逐 attempt 向 host 取出口快照。只看 Model 创建时的 pools 会让后续新增/
+ * 清空绑定失效；host 可只返回 proxyBinding，不覆盖静态 API key。
  */
 export function shouldAttachProviderEgressRefresh(input: {
   accessType: string;
-  proxy: { provider?: { pools?: readonly unknown[] } } | null | undefined;
   hasRuntimeHeadersPort: boolean;
 }): boolean {
-  if (!input.hasRuntimeHeadersPort) return false;
-  // zhipu-account 的 Coding Plan 走独立的鉴权刷新分支，不需要这条补充判定。
-  if (input.accessType === "zhipu-account") return false;
-  const pools = input.proxy?.provider?.pools;
-  return Array.isArray(pools) && pools.length > 0;
+  // zhipu-account 已有鉴权刷新分支，CLI 没有 host 端口时仍使用冻结绑定。
+  return input.hasRuntimeHeadersPort && input.accessType !== "zhipu-account";
 }
 
 function requireMaxOutputTokens(options: ModelOptions): number {
@@ -439,14 +441,174 @@ function projectRequestHistory(
   request: AiSdkModelTextRequest,
   resolved: ResolvedAiSdkModel,
 ): AiSdkModelTextRequest {
+  const targetModel = { providerId: resolved.providerId, modelId: resolved.modelId };
+  if (resolved.providerKind === "openai") {
+    const messages = normalizeOpenAiReasoningHistory(request.messages, targetModel);
+    return messages === request.messages ? request : { ...request, messages };
+  }
+  if (resolved.providerKind === "google") {
+    const messages = normalizeGoogleReplayHistory(request.messages, targetModel);
+    return messages === request.messages ? request : { ...request, messages };
+  }
   if (resolved.providerKind !== "anthropic") return request;
 
   // 结构归一化过去位于每次物理请求都会经过的 serializer，签名修复重试
   // 因而会再次删除上一轮刚补出的 assistant 占位并合并 user。逻辑请求入口只投影一次，
   // 后续 attempt 只能复用或从这份 request-local history 派生。
-  const messages = normalizeReasoningHistory(request.messages, {
-    providerId: resolved.providerId,
-    modelId: resolved.modelId,
-  });
+  const messages = normalizeReasoningHistory(request.messages, targetModel);
   return messages === request.messages ? request : { ...request, messages };
+}
+
+const LONE_SURROGATE_SANITIZED_EVENT = "model.request.lone_surrogate_sanitized";
+
+interface WellFormedCounter {
+  replacedStrings: number;
+}
+
+type WellFormedContainer = Record<string | number, unknown>;
+
+interface WellFormedFrame {
+  readonly source: WellFormedContainer;
+  /** 普通对象的键；数组按下标遍历，不预先生成键。 */
+  readonly keys: readonly string[] | undefined;
+  readonly size: number;
+  /** 本节点在父节点里的键或下标；根节点没有。 */
+  readonly keyInParent: string | number | undefined;
+  next: number;
+  copy: WellFormedContainer | undefined;
+}
+
+/**
+ * 把出站请求里的孤立 UTF-16 代理项替换为 U+FFFD（docs/design/v2/model/README.md §3.3.1）。
+ *
+ * 修复原因：网页文本、模型在 node_repl 代码里写的 slice() 等外部输入会把 emoji 切成半个代理对，
+ * JSON.stringify 把它写成 `\udXXX`，严格解析的网关整包拒绝（400 "no low surrogate in string"，
+ * 不可重试）。这段内容已经落盘，之后每一轮和 compact 都带着它，会话无法继续。
+ * 截断点无法穷举（模型写的代码不受控），所以在逻辑请求入口统一处理整份历史。
+ * 只生成发送用的副本：没有变化的分支复用原对象，不写回 history；替换结果确定，不破坏缓存前缀。
+ *
+ * 只供 adapter 内部和测试使用：导出是为了测试引用复用等线上看不到的行为，经 `index.ts` 的
+ * `export *` 对外可见，其他包不要直接调用，模型请求统一经过 `AiSdkModelAdapter`。
+ */
+export function toWellFormedModelRequest(
+  request: AiSdkModelTextRequest,
+  logger?: Logger,
+): AiSdkModelTextRequest {
+  const counter: WellFormedCounter = { replacedStrings: 0 };
+  const messages = toWellFormedValue(request.messages, counter);
+  const tools = toWellFormedTools(request.tools, counter);
+  const responseJsonSchema = toWellFormedValue(request.responseJsonSchema, counter);
+  if (counter.replacedStrings === 0) return request;
+
+  const querySource = request.metadata?.querySource;
+  logger?.warn("Model request contained unpaired UTF-16 surrogates; replaced with U+FFFD", {
+    event: LONE_SURROGATE_SANITIZED_EVENT,
+    ...(typeof querySource === "string" ? { querySource } : {}),
+    replacedStrings: counter.replacedStrings,
+  });
+  return {
+    ...request,
+    messages,
+    ...(tools === undefined ? {} : { tools }),
+    ...(responseJsonSchema === undefined ? {} : { responseJsonSchema }),
+  };
+}
+
+function toWellFormedTools(
+  tools: ModelToolContract[] | undefined,
+  counter: WellFormedCounter,
+): ModelToolContract[] | undefined {
+  if (!tools) return tools;
+  let copy: ModelToolContract[] | undefined;
+  for (const [index, tool] of tools.entries()) {
+    const next = toWellFormedTool(tool, counter);
+    if (next !== tool) (copy ??= [...tools])[index] = next;
+  }
+  return copy ?? tools;
+}
+
+/** 只检查发给 provider 的字段，与 tool-transform.ts 一致；outputSchema 等字段原样保留。 */
+function toWellFormedTool(tool: ModelToolContract, counter: WellFormedCounter): ModelToolContract {
+  const name = toWellFormedValue(tool.name, counter);
+  const description = toWellFormedValue(tool.description, counter);
+  const inputSchema = toWellFormedValue(tool.inputSchema, counter);
+  if (name === tool.name && description === tool.description && inputSchema === tool.inputSchema) {
+    return tool;
+  }
+  return { ...tool, name, inputSchema, ...(description === undefined ? {} : { description }) };
+}
+
+/**
+ * 用显式栈做后序遍历。评审发现递归版本在约 2900 层嵌套时栈溢出，迭代后检查本身不受调用栈限制。
+ * 写时复制：节点第一次要改时才浅拷贝，子节点处理完再把副本挂到父节点的副本上，所以只有改动路径上的
+ * 节点是新对象。不用 structuredClone 复制整份请求：它遇到函数、URL 会抛错，而且要复制全部内容。
+ * 当前路径上已出现的对象（循环引用）不再进入，保持原引用，避免死循环；之后的序列化照旧报错。
+ * 当前路径用集合记录：评审实测逐层比较栈在 2 万层时要 275 ms，集合只要约 1.5 ms。
+ * 不成环的多处引用不在当前路径上，每处都会处理。
+ */
+function toWellFormedValue<T>(root: T, counter: WellFormedCounter): T {
+  if (typeof root === "string") return toWellFormedString(root, counter) as T;
+  if (!isWellFormedContainer(root)) return root;
+  const stack: WellFormedFrame[] = [createWellFormedFrame(root, undefined)];
+  const onPath = new Set<WellFormedContainer>([root]);
+  let result: WellFormedContainer = root;
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1]!;
+    if (frame.next < frame.size) {
+      const key = frame.keys ? frame.keys[frame.next]! : frame.next;
+      frame.next += 1;
+      const value = frame.source[key];
+      if (typeof value === "string") {
+        const next = toWellFormedString(value, counter);
+        if (next !== value) ensureWellFormedCopy(frame)[key] = next;
+      } else if (isWellFormedContainer(value) && !onPath.has(value)) {
+        stack.push(createWellFormedFrame(value, key));
+        onPath.add(value);
+      }
+      continue;
+    }
+    stack.pop();
+    onPath.delete(frame.source);
+    if (frame.copy === undefined) continue;
+    const parent = stack.at(-1);
+    if (parent) ensureWellFormedCopy(parent)[frame.keyInParent!] = frame.copy;
+    else result = frame.copy;
+  }
+  return result as T;
+}
+
+function toWellFormedString(value: string, counter: WellFormedCounter): string {
+  if (value.isWellFormed()) return value;
+  counter.replacedStrings += 1;
+  return value.toWellFormed();
+}
+
+function createWellFormedFrame(
+  source: WellFormedContainer,
+  keyInParent: string | number | undefined,
+): WellFormedFrame {
+  if (Array.isArray(source)) {
+    return { source, keys: undefined, size: source.length, keyInParent, next: 0, copy: undefined };
+  }
+  const keys = Object.keys(source);
+  return { source, keys, size: keys.length, keyInParent, next: 0, copy: undefined };
+}
+
+function ensureWellFormedCopy(frame: WellFormedFrame): WellFormedContainer {
+  if (frame.copy === undefined) {
+    // slice 保留数组长度和空位；Object.assign([], …) 会丢掉尾部空位。数组按下标读写，
+    // 运行时满足 WellFormedContainer，只是 Array 接口没有字符串索引签名，需要转换类型。
+    frame.copy = Array.isArray(frame.source)
+      ? (frame.source.slice() as unknown as WellFormedContainer)
+      : { ...frame.source };
+  }
+  return frame.copy;
+}
+
+/** 只进入数组和普通对象；Uint8Array 等二进制和其他类实例原样保留，即使实例字段里有孤立代理项。 */
+function isWellFormedContainer(value: unknown): value is WellFormedContainer {
+  if (Array.isArray(value)) return true;
+  if (value === null || typeof value !== "object") return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }

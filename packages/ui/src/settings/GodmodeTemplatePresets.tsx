@@ -47,11 +47,23 @@ export function GodmodeTemplatePresets() {
     // 槽位优先、代码常量兜底：用户在设置页改过的内置模板应用改动后的版本。
     const resolved = resolveBuiltinPersonaTemplate(selected.id, settings?.builtinPersonaOverrides);
     if (!resolved) return;
+    const masterPrefillEnabled = settings?.customSystemMessages?.prefill?.enabled;
     await update({
       customSystemMessages: {
         ...settings?.customSystemMessages,
         cliPrefix: resolved.cliPrefix,
-        ...(resolved.prefill ? { prefill: resolved.prefill } : {}),
+        ...(resolved.prefill
+          ? {
+              // 模板只带内容；PreFill 总开关沿用用户当前设置，
+              // 避免应用身份把已经关掉的 PreFill 重新打开。
+              prefill: {
+                ...resolved.prefill,
+                ...(masterPrefillEnabled !== undefined
+                  ? { enabled: masterPrefillEnabled }
+                  : {}),
+              },
+            }
+          : {}),
       },
     });
     toast(intl.formatMessage({ id: "settings.modelJailbreak.templateApplied" }));
@@ -116,7 +128,15 @@ export function GodmodeTemplatePresets() {
               customSystemMessages: {
                 ...settings?.customSystemMessages,
                 cliPrefix,
-                ...(messages.length > 0 ? { prefill: { enabled: true, messages } } : {}),
+                ...(messages.length > 0
+                  ? {
+                      prefill: {
+                        // 编辑模板只改内容；总开关以「全局 PreFill」为准。
+                        enabled: settings?.customSystemMessages?.prefill?.enabled !== false,
+                        messages,
+                      },
+                    }
+                  : {}),
               },
             }
           : {}),

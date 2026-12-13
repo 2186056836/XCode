@@ -103,6 +103,7 @@ export function createDshPetOverlayController(deps: DshPetDependencies) {
   /** petId → 窗口状态；只包含当前应该显示的宠物。 */
   const petWindows = new Map<string, PetWindowEntry>();
   let saveTimer: NodeJS.Timeout | null = null;
+  let pendingWrite: Promise<void> = Promise.resolve();
   let pointerTimer: NodeJS.Timeout | null = null;
   let tray: Tray | null = null;
 
@@ -122,21 +123,27 @@ export function createDshPetOverlayController(deps: DshPetDependencies) {
     }
   };
 
+  const flushScheduledSave = (): Promise<void> => {
+    if (!saveTimer) return pendingWrite;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    const json = JSON.stringify(config);
+    pendingWrite = pendingWrite.then(async () => {
+      try {
+        await mkdir(join(configPath, ".."), { recursive: true });
+        const temp = `${configPath}.tmp`;
+        await writeFile(temp, json, "utf8");
+        await rename(temp, configPath);
+      } catch (error) {
+        deps.logger.warn("[dsh-pet] config save failed", error);
+      }
+    });
+    return pendingWrite;
+  };
+
   const scheduleSave = (): void => {
     if (saveTimer) return;
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      void (async () => {
-        try {
-          await mkdir(join(configPath, ".."), { recursive: true });
-          const temp = `${configPath}.tmp`;
-          await writeFile(temp, JSON.stringify(config), "utf8");
-          await rename(temp, configPath);
-        } catch (error) {
-          deps.logger.warn("[dsh-pet] config save failed", error);
-        }
-      })();
-    }, 500);
+    saveTimer = setTimeout(() => void flushScheduledSave(), 500);
     saveTimer.unref?.();
   };
 
@@ -203,7 +210,7 @@ export function createDshPetOverlayController(deps: DshPetDependencies) {
         });
         scheduleSave();
         broadcastConfig();
-        void reconcileWindows().then(() => syncTray());
+        void reconcileWindows();
       },
     }));
     template.push(
@@ -219,7 +226,7 @@ export function createDshPetOverlayController(deps: DshPetDependencies) {
           });
           scheduleSave();
           broadcastConfig();
-          void reconcileWindows().then(() => syncTray());
+          void reconcileWindows();
         },
       },
     );
@@ -443,8 +450,14 @@ export function createDshPetOverlayController(deps: DshPetDependencies) {
     return entry;
   };
 
-  /** 按配置对齐窗口集合：该显示的建窗，不该显示的关窗。 */
+  /** 每次配置生效都先同步原生托盘，再对齐宠物窗口。 */
   const reconcileWindows = async (): Promise<void> => {
+    // 重载曾漏掉托盘更新；等 loadURL 完成才建托盘也会让窗口加载期间缺少入口。
+    try {
+      syncTray();
+    } catch (error) {
+      deps.logger.warn("[dsh-pet] failed to sync tray", error);
+    }
     // 总开关关闭时「应显示集合」恒为空：保存任何配置都不会意外弹出宠物窗。
     const shown = config.enabled ? visiblePets() : [];
     const wanted = new Set(shown.map((pet) => pet.id));
@@ -687,7 +700,7 @@ export function createDshPetOverlayController(deps: DshPetDependencies) {
       }
       scheduleSave();
       broadcastConfig();
-      void reconcileWindows().then(() => syncTray());
+      void reconcileWindows();
       BrowserWindow.fromWebContents(event.sender)?.webContents.send(
         PlatformChannels.DshPetConfigEvent,
         config,
@@ -710,6 +723,8 @@ export function createDshPetOverlayController(deps: DshPetDependencies) {
     // 菜单「重载配置」（上游 reload 同语义）：重读磁盘配置，再重载全部悬浮窗。
     ipcMain.on(PlatformChannels.DshPetReload, () => {
       void (async () => {
+        // 先完成防抖保存，否则刚开启托盘就点重载会把磁盘上的旧开关读回来。
+        await flushScheduledSave();
         await loadConfig();
         await reconcileWindows();
         broadcastConfig();
@@ -1226,14 +1241,11 @@ function extractChatImage(text: string, pool: string[]): { text: string; image?:
     registerIpc();
     // 默认关闭：首次启动 / 旧配置未显式开启时不创建任何宠物窗口。
     // 托盘、碎碎念定时器等仍照常初始化，用户开启后立即生效。
-    if (config.enabled) {
-      try {
-        await reconcileWindows();
-      } catch (error) {
-        deps.logger.warn("[dsh-pet] failed to restore windows", error);
-      }
+    try {
+      await reconcileWindows();
+    } catch (error) {
+      deps.logger.warn("[dsh-pet] failed to restore windows", error);
     }
-    syncTray();
     scheduleWhisper();
     // 宠物互撞的站场广播：常驻低频定时器（120ms），窗口只有一两只时开销可忽略。
     setInterval(broadcastPeers, 120).unref?.();

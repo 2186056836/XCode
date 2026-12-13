@@ -177,8 +177,8 @@ function numberOr(value: unknown, fallback: number): number {
 /**
  * 从 providerMetadata（JSON 列）里取账号与出口代理。
  *
- * 这两项由 host 选号时随 requestAuth 下发，core 记进 providerMetadata；
- * 早期记录没有这两个字段，缺失即「未绑定 / 跟随全局」。
+ * 账号由 host 选号时随 requestAuth 下发；出口由传输层确认后由 core 记入 providerMetadata。
+ * 早期记录可能只有代理名称；缺失路由表示「未记录」，不能推断为「跟随全局」。
  *
  * 注意：`provider_metadata_json` 是 TEXT 列，SQLite 读出来是**字符串**。之前这里只判对象，
  * 字符串一律被当成「没有元数据」，导致库里有 accountDisplayName / proxyDisplayName
@@ -190,14 +190,21 @@ function egressFields(
 ): Partial<ModelUsageDetailsRow> {
   const record = parseProviderMetadata(providerMetadata);
   if (!record) return {};
-  // 早期自定义 provider 的行可能带着上一次账号族请求残留的账号字段；
-  // 没有账号概念的 provider 一律不返回账号归因，避免「使用详情」显示 zai/bigmodel 账号。
-  const accountScoped = isAccountScopedProviderId(providerId);
+  // 早期自定义 provider 的行可能带着上一次账号族请求残留的账号字段（当时按 runtime 粘性
+  // 串号）：没有账号概念的 provider 一律不返回账号归因，避免「使用详情」显示 zai/bigmodel
+  // 账号。XCode fork 的通用 Key 池是 api-key 型多账号供应商，进不了按 provider id 写死的
+  // 白名单，靠写入侧打的 accountSource 标记放行——残留行没有这个标记。
+  const accountScoped =
+    isAccountScopedProviderId(providerId) || record.accountSource === "request";
   const accountId = accountScoped && typeof record.accountId === "string" ? record.accountId : undefined;
 
   const accountDisplayName =
     accountScoped && typeof record.accountDisplayName === "string"
       ? record.accountDisplayName
+      : undefined;
+  const proxyRoute =
+    record.proxyRoute === "pool" || record.proxyRoute === "direct" || record.proxyRoute === "inherit"
+      ? record.proxyRoute
       : undefined;
   const proxyPoolId = typeof record.proxyPoolId === "string" ? record.proxyPoolId : undefined;
   const proxyDisplayName =
@@ -205,6 +212,7 @@ function egressFields(
   return {
     ...(accountId ? { accountId } : {}),
     ...(accountDisplayName ? { accountDisplayName } : {}),
+    ...(proxyRoute ? { proxyRoute } : {}),
     ...(proxyPoolId ? { proxyPoolId } : {}),
     ...(proxyDisplayName ? { proxyDisplayName } : {}),
   };

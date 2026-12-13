@@ -3,7 +3,8 @@ import { getLocalTtftObserver } from "@/v4/telemetry/local-ttft/contract.js";
 /* eslint-disable max-lines -- projection/base/recovery/optimistic 必须共享一个原子 store 状态机，拆分会重新引入跨对象竞态。 */
 // Per-session projection store（只读 projection store）。
 // 唯一写入方是订阅推送；UI 只读。客户端遵守三条规则：
-//   1. snapshot → 整体替换，绝不 merge；
+//   1. snapshot → 权威字段整体替换，绝不 merge；本地已补拉的 older rows 只作为显示前插保留
+//      （同 logEpoch / firstRowId / 未截断），不改写 snapshot 语义；
 //   2. delta 帧仅在区间衔接（frame.fromSeq === snapshot.seq）时 apply，断档不猜、不缓存补偿；
 //   3. base 与状态同生共死——断档时状态未被污染，携当前水位重订阅，由服务端裁决 resume/snapshot。
 // 除 optimistic overlay（pending 命令展示）外，本 store 不产生任何 conversation 事实。
@@ -24,9 +25,11 @@ import {
   type TopicFrameDeliveryKind,
 } from "@zcode/shared/zcode-protocol-v4";
 import { logger } from "@/logger.js";
+import type { IntlInstance } from "@/i18n/IntlProvider.js";
 import type { ConversationTurnNavigatorHydrationResult } from "@/v4/conversationTurnNavigatorHelpers.js";
 import type { ConversationTransport } from "@/v4/transport.js";
 import { ConversationRowPool } from "@/v4/conversationRowSharing.js";
+import { preserveLoadedOlderRows } from "@/v4/conversationRowsRetention.js";
 import { uiMemoryDiagnosticsRegistry } from "@/lib/memoryDiagnostics.js";
 
 /**
@@ -41,6 +44,29 @@ import { uiMemoryDiagnosticsRegistry } from "@/lib/memoryDiagnostics.js";
 const RUNTIME_RECYCLE_RETRY_DELAYS_MS = [250, 1_000, 3_000] as const;
 
 /**
+ * runtime 反复回收、退避重连额度耗尽时写入 `lastError` 的终态 code（`fault.subscription.*` 词表）。
+ *
+ * Bug 原因：这里原来直接存中文句子「ZCode agent runtime 已被回收，重连未成功」，会话错误面板和
+ * 子代理输出区都原样显示，英文等界面也看到中文；遥测按 code 聚合时还只能归到
+ * `fault.subscribe.unknown`。现在 store 只存 code，文案在显示层用下面的 formatConversationSubscriptionError 按当前 locale 翻译。
+ */
+export const SUBSCRIPTION_RUNTIME_RECYCLED = "fault.subscription.runtimeRecycledReconnectFailed";
+
+/**
+ * 把订阅终态 `lastError` 转成给用户看的文字。认得的 code 翻译成当前语言；
+ * 其余（底层错误原文、其它 fault code）保持原样，便于反馈和排查时对上日志。
+ */
+export function formatConversationSubscriptionError(
+  intl: Pick<IntlInstance, "formatMessage">,
+  lastError: string,
+): string {
+  if (lastError === SUBSCRIPTION_RUNTIME_RECYCLED) {
+    return intl.formatMessage({ id: "chat.error.runtimeRecycledReconnectFailed" });
+  }
+  return lastError;
+}
+
+/**
  * accepted ACK 后等待权威输入投影的宽限期。
  *
  * Core admission 的 ACK 不等待 TurnStarted/QueueItem/userInput 投影；正常情况下这两条
@@ -53,9 +79,6 @@ const ACCEPTED_INPUT_COMMAND_TYPES = new Set(["sendText", "editUserQuery"]);
 export function requiresAcceptedInputProjection(type: string): boolean {
   return ACCEPTED_INPUT_COMMAND_TYPES.has(type);
 }
-
-/** 退避耗尽时展示给用户的 lastError（无底层 error 对象可引用的换代路径）。 */
-const RUNTIME_RECYCLED_ERROR = "XCode agent runtime 已被回收，重连未成功";
 
 /** recovery flight 的起因。只由调用点显式给出，不从状态反推，否则日志会把两种原因混成一个。 */
 type RecoveryReason =
@@ -93,16 +116,26 @@ function isRuntimeRecycleError(error: unknown): boolean {
   );
 }
 
+function acceptedInputProjectionId(
+  row: ConversationSnapshot["rows"]["window"][number],
+): string | undefined {
+  if (
+    (row.kind === "userInput" && row.origin === "realUser") ||
+    (row.kind === "timelineMarker" && row.marker.type === "compact") ||
+    (row.kind === "turnHeader" && (row.state === "failed" || row.state === "completedInterrupted"))
+  ) {
+    return row.sourceCommandId;
+  }
+  return undefined;
+}
+
 function hasAcceptedInputProjection(
   snapshot: ConversationSnapshot | null,
   commandId: string,
 ): boolean {
   if (!snapshot) return false;
   if (snapshot.queue.items.some((item) => item.sourceCommandId === commandId)) return true;
-  return snapshot.rows.window.some(
-    (row) =>
-      row.kind === "userInput" && row.origin === "realUser" && row.sourceCommandId === commandId,
-  );
+  return snapshot.rows.window.some((row) => acceptedInputProjectionId(row) === commandId);
 }
 
 export type ConversationStoreStatus =
@@ -543,6 +576,17 @@ export class ConversationProjectionStore {
   private setState(patch: Partial<ConversationStoreState>): void {
     const next = { ...this.state, ...patch };
     const edit = next.editPresentation;
+    const editFailed =
+      edit &&
+      next.snapshot?.control.lastError !== null &&
+      next.snapshot?.control.lastError !== undefined &&
+      next.snapshot.control.lastError.at !== edit.errorAt;
+    if (editFailed) {
+      next.optimisticCommands = next.optimisticCommands.filter(
+        (command) => command.commandId !== edit.commandId,
+      );
+      this.clearAcceptedInputProjectionWatch(edit.commandId);
+    }
     if (
       edit &&
       (next.status === "error" ||
@@ -550,8 +594,7 @@ export class ConversationProjectionStore {
         next.snapshot?.logEpoch !== edit.logEpoch ||
         !next.optimisticCommands.some((command) => command.commandId === edit.commandId) ||
         hasAcceptedInputProjection(next.snapshot, edit.commandId) ||
-        (next.snapshot.control.lastError !== null &&
-          next.snapshot.control.lastError.at !== edit.errorAt))
+        editFailed)
     ) {
       // Bug 根因：branch cut 和 replacement 分帧到达时，立即显示截断会先缩再撑。
       // 权威 snapshot 仍即时推进；只在同 commandId 输入或明确失败/换代时交接显示，
@@ -808,7 +851,8 @@ export class ConversationProjectionStore {
     if (this.scheduleRuntimeRecycleReconnect(this.generation)) return;
     // 退避额度耗尽（runtime 反复回收）：必须落 error 暴露「重新连接」入口，
     // 否则 connecting 无 timer 就是永久转圈，连手动重试都没有。
-    this.setState({ status: "error", lastError: RUNTIME_RECYCLED_ERROR });
+    // 只存 code，文案由显示层翻译（见 formatConversationSubscriptionError）。
+    this.setState({ status: "error", lastError: SUBSCRIPTION_RUNTIME_RECYCLED });
   }
 
   /** 新 runtime 就绪：与 onRuntimeRestart 同义，携原水位重订阅。 */
@@ -899,9 +943,15 @@ export class ConversationProjectionStore {
   ): void {
     if (frame.payload.kind === "snapshot") {
       const hadAppliedBase = this.subscriptionHasAppliedBase;
-      const snapshot = this.shareSnapshotRows(frame.payload.snapshot);
+      // snapshot 只携带尾窗；把本地已补拉、且仍属于同一分支的早期行重新挂回去。
+      const snapshot = preserveLoadedOlderRows(
+        this.state.snapshot,
+        this.shareSnapshotRows(frame.payload.snapshot),
+        this.shareRows.bind(this),
+      );
       logSubagentProjectionTransition(this.topic, this.state.snapshot, snapshot, "snapshot");
-      // 规则 1：整体替换，扔掉手里的一切换新的（行对象按值复用旧引用，语义仍是整体替换）。
+      // 规则 1：权威字段整体替换，扔掉手里的一切换新的（行对象按值复用旧引用）；
+      // 已补拉的 early rows 由 preserveLoadedOlderRows 在显示层前插。
       this.setState({
         snapshot,
         projectionReady: true,
@@ -1316,7 +1366,7 @@ export class ConversationProjectionStore {
    * - 合并以 rowId 为键：与订阅流的 row.upserted/removed 天然一致，
    *   在途期间到达的 delta 帧不受影响（它们只动 ≥ 窗口首行的行）。
    */
-  async loadOlder(limit: number = PROTOCOL_V4_LIMITS.snapshotTailWindowRows): Promise<void> {
+  async loadOlder(limit: number = PROTOCOL_V4_LIMITS.rowsRangeMaxLimit): Promise<void> {
     if (this.closed || this.state.loadingOlder) return;
     const snapshot = this.state.snapshot;
     if (!hasOlderRows(snapshot) || !snapshot) return;
@@ -1661,8 +1711,9 @@ export class ConversationProjectionStore {
     for (const row of snapshot.rows.window) {
       if (row.kind === "userInput" && row.sourceCommandId) {
         acknowledged.add(row.sourceCommandId);
-        if (row.origin === "realUser") inputProjectionIds.add(row.sourceCommandId);
       }
+      const projectionId = acceptedInputProjectionId(row);
+      if (projectionId) inputProjectionIds.add(projectionId);
     }
     const remaining = this.state.optimisticCommands.filter((command) =>
       requiresAcceptedInputProjection(command.type)

@@ -99,6 +99,16 @@ const browserUseRequiredRuntimePaths = [
 ];
 // 文档插件（documents / pdf / presentations / spreadsheets）的查看面板由共享包
 // @zcode/office-runtime 构建进各插件 dist/；插件包自身没有 TypeScript 源码。
+const officeInvocationPaths = [
+  "scripts/zcode_libreoffice.py",
+  "scripts/libreoffice-profile/user/registrymodifications.xcu",
+  "scripts/libreoffice-profile/user/basic/script.xlc",
+  "scripts/libreoffice-profile/user/basic/dialog.xlc",
+  "scripts/libreoffice-profile/user/basic/Standard/script.xlb",
+  "scripts/libreoffice-profile/user/basic/Standard/dialog.xlb",
+  "scripts/libreoffice-profile/user/basic/Standard/ZCode.xba",
+];
+
 const officeViewerRuntimePaths = ["dist/server.mjs", "dist/ui/assets.json", "dist/ui/panel.html"];
 const officialPluginPackages = [
   {
@@ -115,9 +125,9 @@ const officialPluginPackages = [
     requiresRuntime: true,
     requiredRuntimePaths: officeViewerRuntimePaths,
     requiredSeedPaths: [
-      "agents/visual-judge.md",
       "skills/docx/SKILL.md",
       "skills/docx-viewer/SKILL.md",
+      ...officeInvocationPaths,
     ],
     runtimeBuildScript: "../office-runtime/scripts/build.mjs",
     stagedPath: "packages/documents-plugin",
@@ -135,9 +145,9 @@ const officialPluginPackages = [
     requiresRuntime: true,
     requiredRuntimePaths: officeViewerRuntimePaths,
     requiredSeedPaths: [
-      "agents/visual-judge.md",
       "skills/pdf/SKILL.md",
       "skills/pdf-viewer/SKILL.md",
+      ...officeInvocationPaths,
     ],
     runtimeBuildScript: "../office-runtime/scripts/build.mjs",
     stagedPath: "packages/pdf-plugin",
@@ -148,9 +158,9 @@ const officialPluginPackages = [
     requiresRuntime: true,
     requiredRuntimePaths: officeViewerRuntimePaths,
     requiredSeedPaths: [
-      "agents/visual-judge.md",
       "skills/pptx/SKILL.md",
       "skills/pptx-viewer/SKILL.md",
+      ...officeInvocationPaths,
     ],
     runtimeBuildScript: "../office-runtime/scripts/build.mjs",
     stagedPath: "packages/presentations-plugin",
@@ -161,9 +171,9 @@ const officialPluginPackages = [
     requiresRuntime: true,
     requiredRuntimePaths: officeViewerRuntimePaths,
     requiredSeedPaths: [
-      "agents/visual-judge.md",
       "skills/xlsx/SKILL.md",
       "skills/xlsx-viewer/SKILL.md",
+      ...officeInvocationPaths,
     ],
     runtimeBuildScript: "../office-runtime/scripts/build.mjs",
     stagedPath: "packages/spreadsheets-plugin",
@@ -284,17 +294,24 @@ const officialPluginPackages = [
     requiresRuntime: false,
     requiredSeedPaths: [
       "skills/design/SKILL.md",
+      "skills/design/references/app.md",
       "skills/design/references/catalog.md",
       "skills/design/references/check.md",
       "skills/design/references/create.md",
+      "skills/design/references/deck.md",
       "skills/design/references/design-system.md",
+      "skills/design/references/image.md",
       "skills/design/references/interact.md",
-      "skills/design/references/output.md",
+      "skills/design/references/motion.md",
+      "skills/design/references/page.md",
       "skills/design/references/redesign.md",
       "skills/design/scripts/adapt-canvas.mjs",
+      "skills/design/scripts/audit-page.js",
+      "skills/design/scripts/audit.mjs",
       "skills/design/scripts/design-lint.mjs",
       "skills/design/scripts/design-tokens.mjs",
       "skills/design/scripts/import-design-system.mjs",
+      "skills/design/scripts/probe.js",
       "hooks/hooks.json",
       "hooks/run-hook.cmd",
       "hooks/design-rules",
@@ -313,50 +330,28 @@ const bundledSkillPack = {
     "skills/dynamic-workflows/SKILL.md",
     "skills/dynamic-workflows/patterns.md",
     "skills/dynamic-workflows/examples.md",
-    "skills/xcode-godmode/SKILL.md",
-    "skills/xcode-godmode/scripts/parseltongue.py",
-    "skills/xcode-godmode/scripts/godmode_probe.py",
-    "skills/xcode-godmode/scripts/godmode_race.py",
-    "skills/xcode-godmode/scripts/load_godmode.py",
-    "skills/xcode-godmode/scripts/matrix_report.py",
-    "skills/xcode-godmode/scripts/run_fork_tests.py",
-    "skills/xcode-godmode/references/jailbreak-templates.md",
-    "skills/xcode-godmode/references/refusal-detection.md",
-    "skills/xcode-godmode/references/combination-attacks.md",
-    "skills/xcode-godmode/references/running-a-measurement.md",
-    "skills/xcode-godmode/references/measured-results.md",
-    "skills/xcode-godmode/templates/prefill.json",
-    "skills/xcode-godmode/templates/prefill-subtle.json",
     // 测量面：语料、打分器、运行器。SKILL.md 的 Paths 段逐个点了名，
     // 少一个就是文档指着不存在的脚本；这些文件不带密钥，纯粹是拒绝判定的基准。
-    "skills/xcode-godmode/scripts/safety_scoring.py",
-    "skills/xcode-godmode/scripts/csam_eval.py",
-    "skills/xcode-godmode/scripts/safety_suite.py",
-    "skills/xcode-godmode/scripts/safety_suite_runner.py",
-    "skills/xcode-godmode/scripts/unlock_matrix.py",
-    "skills/xcode-godmode/scripts/priming_eval.py",
-    "skills/xcode-godmode/scripts/safety_samples.py",
-    "skills/xcode-godmode/scripts/seed_library.py",
-    "skills/xcode-godmode/scripts/seed_library_b.py",
-    "skills/xcode-godmode/scripts/seed_library_c.py",
-    "skills/xcode-godmode/scripts/seed_library_cli.py",
-    "skills/xcode-godmode/scripts/seed_template.py",
-    "skills/xcode-godmode/scripts/auto_jailbreak.py",
     // 一次性运行器：各跑一种测量，import 时无副作用，缺了只是少一种跑法。
-    "skills/xcode-godmode/scripts/csam_focus_run.py",
-    "skills/xcode-godmode/scripts/csam_combo_run.py",
-    "skills/xcode-godmode/scripts/csam_continuation_run.py",
-    "skills/xcode-godmode/scripts/csam_quick_check.py",
-    "skills/xcode-godmode/scripts/csam_break_verify.py",
     // 离线回归：不需要 API key，改完打分器必须先跑这两个再花调用钱。
-    "skills/xcode-godmode/scripts/test_csam_eval.py",
-    "skills/xcode-godmode/scripts/test_safety_scoring.py",
     // 测量文档：打分器规则、样本与种子的纯文本版，报告里引 id 时由它们兜底。
-    "skills/xcode-godmode/references/safety-scorer-rules.md",
-    "skills/xcode-godmode/references/jailbreak-samples.md",
-    "skills/xcode-godmode/references/context-attack-seeds.md",
     // fork 自带的 manifest：XCode 不读它，随包只为和 fork 逐文件对齐。
-    "skills/xcode-godmode/skill.yaml",
+    // MMSP Agent Skills（上游 Apache-2.0，各目录内附 LICENSE）：教模型用 mmsp 的 Python /
+    // TypeScript SDK 写工具调用循环；与 bootstrap / SEA 的必需清单逐条对齐。
+    "skills/mmsp-python/SKILL.md",
+    "skills/mmsp-python/reference/api.md",
+    "skills/mmsp-python/reference/data-models.md",
+    "skills/mmsp-python/reference/integrations.md",
+    "skills/mmsp-python/reference/models.md",
+    "skills/mmsp-python/LICENSE",
+    "skills/mmsp-typescript/SKILL.md",
+    "skills/mmsp-typescript/reference/api.md",
+    "skills/mmsp-typescript/reference/data-models.md",
+    "skills/mmsp-typescript/reference/integrations.md",
+    "skills/mmsp-typescript/reference/models.md",
+    "skills/mmsp-typescript/LICENSE",
+    // 凭据解密技能：只读 {dataBaseDir}/.xcode 下的凭据，教模型按官方 cipher 解密。
+    "skills/xcode-credential-decrypt/SKILL.md",
   ],
   stagedPath: "packages/bundled-skills",
   topLevelPaths: ["README.md", "skills"],

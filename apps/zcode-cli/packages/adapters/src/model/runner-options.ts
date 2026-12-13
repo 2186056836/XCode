@@ -1,5 +1,5 @@
 import { Output, jsonSchema } from "ai";
-import type { ModelToolChoice } from "@zcode/contracts";
+import { ModelApiOperation, type ModelToolChoice } from "@zcode/contracts";
 import type { EnvRecord } from "./model-execution.js";
 import { toolSearchHeaders } from "./tool-search.js";
 import { toAiSdkMessages } from "./transform.js";
@@ -49,16 +49,23 @@ export function createGenerateTextOptions(input: {
     input.resolved.providerOptions,
     input.request.providerOptions,
   );
-  const providerOptionsWithMetadata = mergeAnthropicRequestMetadata({
-    metadataUserId: input.anthropicMetadataUserId,
+  const providerOptionsWithMetadata = mergeMmspSessionId({
+    sessionId: input.statusContext.sessionId,
+    modelCall: input.statusContext.modelCall,
     providerKind: input.resolved.providerKind,
-    providerOptions,
+    providerOptions: mergeAnthropicRequestMetadata({
+      metadataUserId: input.anthropicMetadataUserId,
+      providerKind: input.resolved.providerKind,
+      providerOptions,
+    }),
   });
   const requestProviderOptions = withNativeGenerateOutputFormat({
     providerOptions: providerOptionsWithMetadata,
     responseJsonSchema: input.request.responseJsonSchema,
     resolved: input.resolved,
   });
+  const transformProviderKind =
+    input.resolved.providerKind === "mmsp" ? "custom" : input.resolved.providerKind;
   return removeUndefined({
     model: input.resolved.model,
     messages: toAiSdkMessages(input.request.messages, {
@@ -70,7 +77,7 @@ export function createGenerateTextOptions(input: {
     }),
     tools: toAiSdkTools(input.request.tools, {
       toolSearchEnabled: input.request.toolSearchEnabled,
-      providerKind: input.resolved.providerKind,
+      providerKind: transformProviderKind,
       modelId: input.resolved.modelId,
       requiresMfjsToolSchema: input.resolved.properties.requiresMfjsToolSchema,
       supportsNativeWebSearch: input.resolved.properties.supportsNativeWebSearch,
@@ -117,11 +124,18 @@ export function createStreamTextOptions(input: {
     input.resolved.providerOptions,
     input.request.providerOptions,
   );
-  const requestProviderOptions = mergeAnthropicRequestMetadata({
-    metadataUserId: input.anthropicMetadataUserId,
+  const requestProviderOptions = mergeMmspSessionId({
+    sessionId: input.statusContext.sessionId,
+    modelCall: input.statusContext.modelCall,
     providerKind: input.resolved.providerKind,
-    providerOptions,
+    providerOptions: mergeAnthropicRequestMetadata({
+      metadataUserId: input.anthropicMetadataUserId,
+      providerKind: input.resolved.providerKind,
+      providerOptions,
+    }),
   });
+  const transformProviderKind =
+    input.resolved.providerKind === "mmsp" ? "custom" : input.resolved.providerKind;
   return removeUndefined({
     model: input.resolved.model,
     messages: toAiSdkMessages(input.request.messages, {
@@ -133,7 +147,7 @@ export function createStreamTextOptions(input: {
     }),
     tools: toAiSdkTools(input.request.tools, {
       toolSearchEnabled: input.request.toolSearchEnabled,
-      providerKind: input.resolved.providerKind,
+      providerKind: transformProviderKind,
       modelId: input.resolved.modelId,
       requiresMfjsToolSchema: input.resolved.properties.requiresMfjsToolSchema,
       supportsNativeWebSearch: input.resolved.properties.supportsNativeWebSearch,
@@ -235,6 +249,31 @@ function mergeAnthropicRequestMetadata(input: {
       },
     },
   };
+}
+
+function mergeMmspSessionId(input: {
+  modelCall: ModelStatusContext["modelCall"] | undefined;
+  sessionId: ModelStatusContext["sessionId"];
+  providerKind: ResolvedAiSdkModel["providerKind"];
+  providerOptions: Record<string, unknown> | undefined;
+}): Record<string, unknown> | undefined {
+  // MMSP-RFC-0011：session_id 标明请求所属的对话或 Agent 任务，服务端据此给支持的上游设
+  // prompt_cache_key（把共享前缀的请求归到同一路由分组），不应与无关对话共用。只给对话自身的
+  // 步进（主代理、子代理、workflow 子任务各自一个稳定值）。按调用用途而不是会话类型判断：会话
+  // 类型绑在模型句柄上随 runtime 走，标题生成与主消息共享句柄、连通性探测借用某个会话的 runtime，
+  // 它们的会话类型同样是 main，却与该对话的缓存前缀无关。用途不明时同样不带。空串视为未设置，
+  // 其他协议不受影响。
+  const sessionId = input.sessionId;
+  if (
+    input.providerKind !== "mmsp" ||
+    input.modelCall?.operation !== ModelApiOperation.AgentStep ||
+    typeof sessionId !== "string" ||
+    sessionId.length === 0
+  ) {
+    return input.providerOptions;
+  }
+  const mmspOptions = asPlainRecord(input.providerOptions?.mmsp) ?? {};
+  return { ...input.providerOptions, mmsp: { ...mmspOptions, sessionId } };
 }
 
 function asPlainRecord(value: unknown): Record<string, unknown> | undefined {

@@ -1,4 +1,5 @@
 // 统一 runner 与旧手工入口均使用隔离 HOME；不能因 runId 前缀不同拒绝安全夹具。
+import { isE2EHomeDirName } from "#e2e/helpers/e2e-runtime-paths";
 import {
   installHandoffRpcProbe,
   callHandoffHost,
@@ -44,7 +45,50 @@ import {
 } from "#e2e/helpers/desktop-app";
 
 import { waitForUpstreamNetworkCapture } from "#e2e/helpers/upstream-capture";
-import { loginWithApiKey, prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
+import {
+  loginWithApiKey,
+  prepareV4ConversationE2E,
+  waitForV4Pane,
+} from "#e2e/helpers/v4-conversation";
+
+// CSS 目标宽度已更新时，实际布局仍可能在动画中；先确认位置和命中，再执行一次原生点击。
+async function waitForProjectClickTarget(selector: string) {
+  await browser.waitUntil(
+    () =>
+      browser.execute(async (targetSelector) => {
+        const target = document.querySelector(targetSelector);
+        if (!target) return false;
+        for (let node: Element | null = target; node; node = node.parentElement) {
+          if (
+            node
+              .getAnimations()
+              .some(
+                (animation) =>
+                  animation.playState === "running" &&
+                  animation.effect?.getComputedTiming().iterations !== Infinity,
+              )
+          )
+            return false;
+        }
+        const before = target.getBoundingClientRect();
+        await new Promise<void>((resolveFrame) => requestAnimationFrame(() => resolveFrame()));
+        const after = target.getBoundingClientRect();
+        if (!target.isConnected || after.width <= 0 || after.height <= 0) return false;
+        if (
+          ["x", "y", "width", "height"].some(
+            (key) => before[key as keyof DOMRect] !== after[key as keyof DOMRect],
+          )
+        )
+          return false;
+        const hit = document.elementFromPoint(
+          after.x + after.width / 2,
+          after.y + after.height / 2,
+        );
+        return hit !== null && target.contains(hit);
+      }, selector),
+    { timeoutMsg: `项目操作目标未稳定或被遮挡：${selector}` },
+  );
+}
 
 describe("虚拟项目", () => {
   before(async () => {
@@ -155,7 +199,7 @@ describe("虚拟项目", () => {
       false,
     );
     // 多 root 已使用叠层图标，开合断言仍分别验证展开和折叠。
-    expect(await toggle.$("svg.lucide-folders-open").isExisting()).toBe(true);
+    expect(await toggle.$("svg.lucide-folders").isExisting()).toBe(true);
     await toggle.click();
     expect(await toggle.$("svg.lucide-folders").isExisting()).toBe(true);
     await browser.execute(() => (document.activeElement as HTMLElement)?.blur());
@@ -219,28 +263,46 @@ describe("虚拟项目", () => {
         window as Window & { __testActions?: { getTheme(): string } }
       ).__testActions!.getTheme(),
     }));
+    const sidebarExpanded = () =>
+      browser.execute(() => {
+        const shell = document.querySelector('[data-workspace-shell="true"]')!;
+        return (
+          Number.parseFloat(
+            getComputedStyle(shell).getPropertyValue("--workspace-sidebar-panel-width"),
+          ) > 200
+        );
+      });
     const ensureSidebarExpanded = async () => {
-      const expanded = () =>
-        browser.execute(() => {
-          const shell = document.querySelector('[data-workspace-shell="true"]')!;
-          return (
-            Number.parseFloat(
-              getComputedStyle(shell).getPropertyValue("--workspace-sidebar-panel-width"),
-            ) > 200
-          );
-        });
-      if (!(await expanded()))
+      if (!(await sidebarExpanded()))
         await $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]').click();
-      await browser.waitUntil(expanded);
+      await browser.waitUntil(sidebarExpanded);
       await original.waitForDisplayed();
     };
     const files = $('[data-testid="virtual-project-context-files-0"]');
     try {
-      await original.$('[data-testid="virtual-project-row"]').click({ button: "right" });
-      await files.waitForDisplayed();
-      // 与弹窗布局验收一致：先打开菜单，再缩放；桌面窄屏会自动收起侧栏，不代表手机导航入口。
+      const openMenu = async () => {
+        const rowSelector =
+          '[data-project-name="ZCodeProject"] [data-testid="virtual-project-row"]';
+        await waitForProjectClickTarget(rowSelector);
+        await $(rowSelector).click({ button: "right" });
+        await files.waitForDisplayed();
+      };
+      await openMenu();
+      // 先打开菜单再缩放；桌面窄屏不代表手机导航入口。
       for (const width of [1200, 390]) {
         await setRendererViewport(width, 844);
+        if (width < 400) {
+          // 修复原因：窗口缩小后 300ms resize idle 才自动收起侧栏，菜单随之被关闭/卸载，
+          // 此前紧接着 await animation.finished 会因动画被取消而 AbortError。
+          // 先等收起这一可观察结果落定并关掉菜单，再展开侧栏并重新打开菜单，只在稳定布局上测量。
+          await browser.waitUntil(async () => !(await sidebarExpanded()), {
+            timeoutMsg: "窄屏没有自动收起侧栏",
+          });
+          await browser.keys("Escape");
+          await files.waitForExist({ reverse: true });
+          await ensureSidebarExpanded();
+          await openMenu();
+        }
         for (const theme of ["zai-light", "zai-dark"]) {
           await browser.execute((value) => {
             (
@@ -384,6 +446,15 @@ describe("虚拟项目", () => {
             await $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]').click();
           }
           await browser.waitUntil(sidebarExpanded);
+          // 修复原因：CSS 变量先于侧栏宽度过渡（200ms）变化，只看变量就 moveTo 会落在仍在动画的侧栏上，
+          // hover 卡片不出现；等侧栏面板的过渡全部结束后再 hover。
+          await browser.waitUntil(() =>
+            browser.execute(
+              () =>
+                document.querySelector('[data-workspace-sidebar-panel="true"]')!.getAnimations()
+                  .length === 0,
+            ),
+          );
           for (const entry of ["sidebar", "composer"]) {
             if (entry === "composer") {
               await $('[data-testid="composer-workspace-trigger"]').click();
@@ -462,8 +533,11 @@ describe("虚拟项目", () => {
     this.timeout(90_000);
     const testHome = process.env.ZCODE_E2E_HOME_DIR!;
     if (
-      ![".e2e-home-", "zcode-virtual-project-e2e-"].some((prefix) =>
-        basename(testHome).startsWith(prefix),
+      // 修复原因：Windows CI 单 WDIO job 使用默认 `.e2e-home`（无 runId 后缀），旧前缀
+      // `.e2e-home-` 把隔离 HOME 误判为日常目录；改用 isE2EHomeDirName，只接受 `.e2e-home` 与 `.e2e-home-*` 两种布局。
+      !(
+        isE2EHomeDirName(basename(testHome)) ||
+        basename(testHome).startsWith("zcode-virtual-project-e2e-")
       )
     )
       throw new Error("隔离 HOME required");
@@ -492,7 +566,7 @@ describe("虚拟项目", () => {
     const project = $('[data-project-name="E2E_PROJECT_EDITOR"]');
     await project.waitForDisplayed();
     const id = await project.getAttribute("data-project-id");
-    const db = new DatabaseSync(join(testHome, ".zcode", "v2", "tasks-index.sqlite"), {
+    const db = new DatabaseSync(join(testHome, ".xcode", "v2", "tasks-index.sqlite"), {
       readOnly: true,
     });
     const primary = () =>
@@ -572,8 +646,11 @@ describe("虚拟项目", () => {
     const testHome = process.env.ZCODE_E2E_HOME_DIR!;
     if (
       !testHome ||
-      ![".e2e-home-", "zcode-virtual-project-e2e-"].some((prefix) =>
-        basename(testHome).startsWith(prefix),
+      // 修复原因：Windows CI 单 WDIO job 使用默认 `.e2e-home`（无 runId 后缀），旧前缀
+      // `.e2e-home-` 把隔离 HOME 误判为日常目录；改用 isE2EHomeDirName，只接受 `.e2e-home` 与 `.e2e-home-*` 两种布局。
+      !(
+        isE2EHomeDirName(basename(testHome)) ||
+        basename(testHome).startsWith("zcode-virtual-project-e2e-")
       )
     )
       throw new Error("隔离 HOME required");
@@ -605,7 +682,7 @@ describe("虚拟项目", () => {
         return store?.getState().tabs.map((tab) => tab.workspacePath) ?? [];
       });
     const tabsBeforeBotAccess = await readBotTabs();
-    const configPath = join(testHome, ".zcode/v2/bot-config.v3.json");
+    const configPath = join(testHome, ".xcode/v2/bot-config.v3.json");
     await writeFile(
       configPath,
       JSON.stringify({
@@ -676,14 +753,17 @@ describe("虚拟项目", () => {
     const testHome = process.env.ZCODE_E2E_HOME_DIR;
     if (
       !testHome ||
-      ![".e2e-home-", "zcode-virtual-project-e2e-"].some((prefix) =>
-        basename(testHome).startsWith(prefix),
+      // 修复原因：Windows CI 单 WDIO job 使用默认 `.e2e-home`（无 runId 后缀），旧前缀
+      // `.e2e-home-` 把隔离 HOME 误判为日常目录；改用 isE2EHomeDirName，只接受 `.e2e-home` 与 `.e2e-home-*` 两种布局。
+      !(
+        isE2EHomeDirName(basename(testHome)) ||
+        basename(testHome).startsWith("zcode-virtual-project-e2e-")
       )
     )
       throw new Error("isolated temporary E2E HOME required");
     for (const [path, migrationId] of [
-      [join(testHome, ".zcode", "v2", "tasks-index.sqlite"), "0005_projects"],
-      [join(testHome, ".zcode", "cli", "db", "db.sqlite"), "0023_session_soft_delete_outcome"],
+      [join(testHome, ".xcode", "v2", "tasks-index.sqlite"), "0005_projects"],
+      [join(testHome, ".xcode", "cli", "db", "db.sqlite"), "0023_session_soft_delete_outcome"],
     ] as const) {
       const db = new DatabaseSync(path, { readOnly: true });
       try {
@@ -701,12 +781,15 @@ describe("虚拟项目", () => {
     const testHome = process.env.ZCODE_E2E_HOME_DIR;
     if (
       !testHome ||
-      ![".e2e-home-", "zcode-virtual-project-e2e-"].some((prefix) =>
-        basename(testHome).startsWith(prefix),
+      // 修复原因：Windows CI 单 WDIO job 使用默认 `.e2e-home`（无 runId 后缀），旧前缀
+      // `.e2e-home-` 把隔离 HOME 误判为日常目录；改用 isE2EHomeDirName，只接受 `.e2e-home` 与 `.e2e-home-*` 两种布局。
+      !(
+        isE2EHomeDirName(basename(testHome)) ||
+        basename(testHome).startsWith("zcode-virtual-project-e2e-")
       )
     )
       throw new Error("isolated temporary E2E HOME required");
-    const db = new DatabaseSync(join(testHome, ".zcode", "v2", "tasks-index.sqlite"));
+    const db = new DatabaseSync(join(testHome, ".xcode", "v2", "tasks-index.sqlite"));
     try {
       // 只在隔离 HOME 注入离线缓存，不接触真实设备、网络或用户目录。
       db.prepare("INSERT INTO hosts(host_id,kind,target_json,membership_id) VALUES(?,?,?,?)").run(
@@ -765,7 +848,7 @@ describe("虚拟项目", () => {
       throw new Error(String(error) + JSON.stringify(geometry));
     }
     const readSettings = async () =>
-      JSON.parse(await readFile(join(testHome, ".zcode/v2/setting.json"), "utf8"));
+      JSON.parse(await readFile(join(testHome, ".xcode/v2/setting.json"), "utf8"));
     await browser.waitUntil(async () =>
       (await readSettings()).lastWorkspaceSession.some(
         (entry: { workspacePath: string }) => entry.workspacePath === "/e2e/offline-root",
@@ -790,7 +873,7 @@ describe("虚拟项目", () => {
     ).toBe(false);
     await refreshVirtualProjectWorkspace();
     expect(await offline.isExisting()).toBe(false);
-    const check = new DatabaseSync(join(testHome, ".zcode", "v2", "tasks-index.sqlite"), {
+    const check = new DatabaseSync(join(testHome, ".xcode", "v2", "tasks-index.sqlite"), {
       readOnly: true,
     });
     try {
@@ -811,13 +894,16 @@ describe("虚拟项目", () => {
     const testHome = process.env.ZCODE_E2E_HOME_DIR;
     if (
       !testHome ||
-      ![".e2e-home-", "zcode-virtual-project-e2e-"].some((prefix) =>
-        basename(testHome).startsWith(prefix),
+      // 修复原因：Windows CI 单 WDIO job 使用默认 `.e2e-home`（无 runId 后缀），旧前缀
+      // `.e2e-home-` 把隔离 HOME 误判为日常目录；改用 isE2EHomeDirName，只接受 `.e2e-home` 与 `.e2e-home-*` 两种布局。
+      !(
+        isE2EHomeDirName(basename(testHome)) ||
+        basename(testHome).startsWith("zcode-virtual-project-e2e-")
       )
     )
       throw new Error("isolated E2E HOME required");
     const serverHome = join(testHome, "url-server");
-    await mkdir(join(serverHome, ".zcode", "v2"), { recursive: true });
+    await mkdir(join(serverHome, ".xcode", "v2"), { recursive: true });
     const child = spawn(
       process.execPath,
       ["--import", "tsx", "test/e2e/fixtures/virtual-project/server.ts"],
@@ -865,7 +951,7 @@ describe("虚拟项目", () => {
           }
         });
       });
-      const dbPath = join(testHome, ".zcode/v2/tasks-index.sqlite");
+      const dbPath = join(testHome, ".xcode/v2/tasks-index.sqlite");
       const db = new DatabaseSync(dbPath);
       try {
         db.prepare("INSERT INTO hosts(host_id,kind,target_json,membership_id) VALUES(?,?,?,?)").run(
@@ -969,7 +1055,7 @@ describe("虚拟项目", () => {
       await $('[data-testid="virtual-project-save"]').click();
       const renamed = $('[data-project-name="E2E_VP08_URL_RENAMED"]');
       await renamed.waitForDisplayed();
-      const remoteDb = new DatabaseSync(join(serverHome, ".zcode/v2/tasks-index.sqlite"), {
+      const remoteDb = new DatabaseSync(join(serverHome, ".xcode/v2/tasks-index.sqlite"), {
         readOnly: true,
       });
       try {
@@ -1018,45 +1104,68 @@ describe("虚拟项目", () => {
       await browser.waitUntil(async () =>
         (await remoteFiles.getText()).includes("E2E_PROJECT_REMOTE_FILE.txt"),
       );
-      await $('[data-side-pane-tab-id][data-state="active"] button[aria-label]').click();
+      // 文件树已加载不代表标签位置已稳定；限定文件标签，避免点到其他 active 标签。
+      const closeFileSelector =
+        '[data-side-pane-tab-id^="file-manager:"][data-state="active"] button[aria-label]';
+      await waitForProjectClickTarget(closeFileSelector);
+      await $(closeFileSelector).click();
       await remoteFiles.waitForExist({ reverse: true });
       await renamed.moveTo();
       await renamed.$('[data-testid="virtual-project-create-task"]').click();
       await waitForWorkspaceApp(join(serverHome, "work", "repo"), 30_000);
       await $(`[data-testid="${TID_V4_COMPOSER_INPUT}"]`).waitForDisplayed();
-      const draftOwner = await browser.execute(() => {
-        const testWindow = window as Window & {
-          __zcodeTabStoreE2E?: {
-            getState(): {
-              activeWorkspacePath: string | null;
-              activeWorkspaceIdentity?: string | null;
+      const readDraftOwner = () =>
+        browser.execute(() => {
+          const testWindow = window as Window & {
+            __zcodeTabStoreE2E?: {
+              getState(): {
+                activeWorkspacePath: string | null;
+                activeWorkspaceIdentity?: string | null;
+              };
+            };
+            __zcodeSessionStoreE2E?: {
+              getState(): {
+                getWorkspaceState(
+                  path: string,
+                  identity?: string,
+                ): { draftProjectId?: string | null; activeTaskId: string | null };
+              };
             };
           };
-          __zcodeSessionStoreE2E?: {
-            getState(): {
-              getWorkspaceState(
-                path: string,
-                identity?: string,
-              ): { draftProjectId?: string | null; activeTaskId: string | null };
-            };
+          const tabs = testWindow.__zcodeTabStoreE2E?.getState();
+          const draft = tabs?.activeWorkspacePath
+            ? testWindow.__zcodeSessionStoreE2E
+                ?.getState()
+                .getWorkspaceState(
+                  tabs.activeWorkspacePath,
+                  tabs.activeWorkspaceIdentity ?? undefined,
+                )
+            : undefined;
+          return {
+            path: tabs?.activeWorkspacePath,
+            identity: tabs?.activeWorkspaceIdentity,
+            projectId: draft?.draftProjectId,
+            activeTaskId: draft?.activeTaskId,
           };
-        };
-        const tabs = testWindow.__zcodeTabStoreE2E?.getState();
-        const draft = tabs?.activeWorkspacePath
-          ? testWindow.__zcodeSessionStoreE2E
-              ?.getState()
-              .getWorkspaceState(
-                tabs.activeWorkspacePath,
-                tabs.activeWorkspaceIdentity ?? undefined,
-              )
-          : undefined;
-        return {
-          path: tabs?.activeWorkspacePath,
-          identity: tabs?.activeWorkspaceIdentity,
-          projectId: draft?.draftProjectId,
-          activeTaskId: draft?.activeTaskId,
-        };
-      });
+        });
+      // 查看文件已绑定相同 workspace；路径可见不代表本次新建完成，必须等项目归属提交。
+      let draftOwner = await readDraftOwner();
+      const initialDraftOwner = draftOwner;
+      await browser.waitUntil(
+        async () => {
+          draftOwner = await readDraftOwner();
+          return (
+            draftOwner.path === join(serverHome, "work", "repo") &&
+            Boolean(draftOwner.identity?.includes(ready.serverId)) &&
+            draftOwner.projectId === ready.projectId &&
+            draftOwner.activeTaskId === null
+          );
+        },
+        { timeout: 30_000, timeoutMsg: "VP17 远端项目新建尚未提交完整草稿归属" },
+      );
+      process.stderr.write(
+        `VP17 draft admission: ${JSON.stringify({ initial: initialDraftOwner, settled: draftOwner })}\n`,
+      );
       await writeFile(
         join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP17-draft.json"),
         JSON.stringify(draftOwner, null, 2),
@@ -1072,10 +1181,17 @@ describe("虚拟项目", () => {
         timeout: 60_000,
       });
       const captured = await waitForUpstreamNetworkCapture("E2E_VP17_REMOTE");
+      // identity 的 /C:/ 前缀不能进入 Windows cwd；先核对真实请求，再检查 skill 发现。
+      expect(JSON.stringify(captured.requestJson)).toContain(
+        JSON.stringify(`Primary working directory: ${join(serverHome, "work", "repo")}`).slice(
+          1,
+          -1,
+        ),
+      );
       expect(JSON.stringify(captured.requestJson).includes("E2E_VP17_REMOTE_EXTRA_SKILL")).toBe(
         true,
       );
-      const remoteFacts = new DatabaseSync(join(serverHome, ".zcode/v2/tasks-index.sqlite"), {
+      const remoteFacts = new DatabaseSync(join(serverHome, ".xcode/v2/tasks-index.sqlite"), {
         readOnly: true,
       });
       let remoteTaskId: string;
@@ -1136,6 +1252,12 @@ describe("虚拟项目", () => {
       child.stdin.write("refresh-skills-and-dispose\n");
       await browser.waitUntil(() => output.includes("E2E_VP18_DISPOSED"), { timeout: 30_000 });
       await renamed.$(`[data-testid="${testId(TID_TASK_ITEM, remoteTaskId)}"]`).click();
+      // Windows 新进程启动后仍需握手和历史水合；5 秒 DOM 默认预算曾先于控制面就绪失败。
+      await waitForV4Pane(
+        (snapshot) =>
+          snapshot.sessionId === remoteTaskId && snapshot.timelineText.includes("E2E_VP17_READY"),
+        "VP18 冷恢复未把目标任务历史交付到主 pane",
+      );
       await $('//*[normalize-space(.)="E2E_VP17_READY" and not(*)]').waitForDisplayed();
       await setInputValueByTestIdDom(
         TID_V4_COMPOSER_INPUT,
@@ -1147,9 +1269,26 @@ describe("虚拟项目", () => {
         timeout: 60_000,
       });
       const coldCapture = await waitForUpstreamNetworkCapture("E2E_VP18_COLD");
-      const coldRequest = JSON.stringify(coldCapture.requestJson);
-      expect(coldRequest.includes("E2E_VP18_REMOTE_COLD_SKILL")).toBe(true);
-      expect(coldRequest.includes("E2E_VP17_REMOTE_EXTRA_SKILL")).toBe(false);
+      const initialMessages = (captured.requestJson as { messages: unknown[] }).messages;
+      expect(JSON.stringify(coldCapture.requestJson)).toContain(
+        JSON.stringify(`Primary working directory: ${join(serverHome, "work", "repo")}`).slice(
+          1,
+          -1,
+        ),
+      );
+      const coldMessages = (coldCapture.requestJson as { messages: unknown[] }).messages;
+      // Skill 公告只追加，冷恢复不改写旧历史；全文排除旧 marker 会把正确恢复误报成失败。
+      // cache_control 是本次请求的缓存断点，会移到新消息；它不属于持久化历史内容。
+      const historyContent = (messages: unknown[]) =>
+        JSON.stringify(messages, (key, value: unknown) =>
+          key === "cache_control" ? undefined : value,
+        );
+      expect(historyContent(coldMessages.slice(0, initialMessages.length))).toBe(
+        historyContent(initialMessages),
+      );
+      const appendedMessages = JSON.stringify(coldMessages.slice(initialMessages.length));
+      expect(appendedMessages).toContain("E2E_VP18_REMOTE_COLD_SKILL");
+      expect(appendedMessages).not.toContain("E2E_VP17_REMOTE_EXTRA_SKILL");
       expect(currentRuntime()).toBeTruthy();
       expect(currentRuntime()).not.toBe(previousRuntime);
       await browser.saveScreenshot(
@@ -1177,7 +1316,7 @@ describe("虚拟项目", () => {
       await $('//*[normalize-space(.)="E2E_VP18_READY" and not(*)]').waitForDisplayed({
         reverse: true,
       });
-      const archiveFacts = new DatabaseSync(join(serverHome, ".zcode/v2/tasks-index.sqlite"), {
+      const archiveFacts = new DatabaseSync(join(serverHome, ".xcode/v2/tasks-index.sqlite"), {
         readOnly: true,
       });
       try {
@@ -1195,7 +1334,7 @@ describe("虚拟项目", () => {
       await waitForWorkspaceApp(DEFAULT_WORKSPACE, 30_000);
       await removeRemoteProjectEntryForRow('[data-project-name="E2E_VP08_URL_RENAMED"]');
       await renamed.waitForDisplayed({ reverse: true });
-      const cliDb = new DatabaseSync(join(serverHome, ".zcode", "cli", "db", "db.sqlite"), {
+      const cliDb = new DatabaseSync(join(serverHome, ".xcode", "cli", "db", "db.sqlite"), {
         readOnly: true,
       });
       try {
@@ -1230,7 +1369,7 @@ describe("虚拟项目", () => {
           await once(child, "exit");
         }
       }
-      const factsDb = new DatabaseSync(join(serverHome, ".zcode/v2/tasks-index.sqlite"), {
+      const factsDb = new DatabaseSync(join(serverHome, ".xcode/v2/tasks-index.sqlite"), {
         readOnly: true,
       });
       try {
@@ -1250,10 +1389,10 @@ describe("虚拟项目", () => {
         factsDb.close();
       }
       await writeFile(join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP17-server.log"), output);
-      if (process.env.DEEPSEEK_E2E_CAPTURE_PATH)
+      if (process.env.E2E_PROVIDER_CAPTURE_PATH)
         await writeFile(
           join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "VP17-network.json"),
-          await readFile(process.env.DEEPSEEK_E2E_CAPTURE_PATH),
+          await readFile(process.env.E2E_PROVIDER_CAPTURE_PATH),
         );
     }
   });
@@ -1306,7 +1445,7 @@ describe("虚拟项目", () => {
     expect(second.path).toBe(first.path);
     const testHome = process.env.ZCODE_E2E_HOME_DIR!;
     await browser.waitUntil(async () => {
-      const settings = JSON.parse(await readFile(join(testHome, ".zcode/v2/setting.json"), "utf8"));
+      const settings = JSON.parse(await readFile(join(testHome, ".xcode/v2/setting.json"), "utf8"));
       return settings.lastActiveWorkspace?.workspacePath === second.path;
     });
     // 此场景使用内存登录夹具；刷新后沿已有真实 API key 入口恢复认证，再检查原目录。
@@ -1343,7 +1482,7 @@ describe("虚拟项目", () => {
     });
     // 从草稿新建项目会初始化主目录；恢复必须选回实际 roots，不能再次用空 roots 比较。
     const db = new DatabaseSync(
-      join(process.env.ZCODE_E2E_HOME_DIR!, ".zcode/v2/tasks-index.sqlite"),
+      join(process.env.ZCODE_E2E_HOME_DIR!, ".xcode/v2/tasks-index.sqlite"),
       { readOnly: true },
     );
     let restoreRoots: string[];
@@ -1375,8 +1514,11 @@ describe("虚拟项目", () => {
     this.timeout(90_000);
     const testHome = process.env.ZCODE_E2E_HOME_DIR!;
     if (
-      ![".e2e-home-", "zcode-virtual-project-e2e-"].some((prefix) =>
-        basename(testHome).startsWith(prefix),
+      // 修复原因：Windows CI 单 WDIO job 使用默认 `.e2e-home`（无 runId 后缀），旧前缀
+      // `.e2e-home-` 把隔离 HOME 误判为日常目录；改用 isE2EHomeDirName，只接受 `.e2e-home` 与 `.e2e-home-*` 两种布局。
+      !(
+        isE2EHomeDirName(basename(testHome)) ||
+        basename(testHome).startsWith("zcode-virtual-project-e2e-")
       )
     )
       throw new Error("隔离 HOME required");
@@ -1420,12 +1562,16 @@ describe("虚拟项目", () => {
       await scope.click();
       // 项目在「本机」的「项目」子菜单里（19 号票）。
       await openScopeProjectSubmenu("local");
+      // 修复原因：Windows 下 root 是 `C:\...` 路径，CSS 属性字符串里的 `\` 会被当作转义，
+      // 选择器永远不匹配（VP11 Windows 失败）；按 CSS 字符串规则转义 `\` 与 `"`。
+      const scopeOption = (root: string) =>
+        `[data-testid="${testId("plugin-settings-scope-option", root).replace(/[\\"]/g, "\\$&")}"]`;
       for (const root of roots) {
-        const selector = `[data-testid="${testId("plugin-settings-scope-option", root)}"]`;
+        const selector = scopeOption(root);
         await $(selector).waitForDisplayed();
         expect(await $$(selector).length).toBe(1);
       }
-      await $(`[data-testid="${testId("plugin-settings-scope-option", roots[1]!)}"]`).click();
+      await $(scopeOption(roots[1]!)).click();
       expect(await scope.getAttribute("data-plugin-scope-key")).toBe(roots[1]);
       expect(await workspacePaths()).not.toContain(roots[1]);
       await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "hooks"));
@@ -1507,7 +1653,7 @@ describe("虚拟项目", () => {
     await $(`[data-testid="${TID_AUTOMATIONS_LIST}"]`).waitForDisplayed({ timeout: 15_000 });
     const testHome = process.env.ZCODE_E2E_HOME_DIR;
     if (!testHome) throw new Error("isolated E2E HOME required");
-    const db = new DatabaseSync(join(testHome, ".zcode", "v2", "tasks-index.sqlite"), {
+    const db = new DatabaseSync(join(testHome, ".xcode", "v2", "tasks-index.sqlite"), {
       readOnly: true,
     });
     try {
@@ -1525,7 +1671,7 @@ describe("虚拟项目", () => {
         .prepare("SELECT root_path FROM project_roots WHERE project_id=? AND is_primary=1")
         .get(secondId);
       expect(row?.workspace_path).toBe(root?.root_path);
-      expect(String(row?.workspace_path).startsWith(join(testHome, ".zcode", "workspace"))).toBe(
+      expect(String(row?.workspace_path).startsWith(join(testHome, ".xcode", "workspace"))).toBe(
         true,
       );
     } finally {

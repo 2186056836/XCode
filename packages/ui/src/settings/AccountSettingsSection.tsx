@@ -28,8 +28,12 @@ import type {
 } from "@zcode/shared";
 
 /** 账号分组显示顺序；Z.AI 在前与供应商页顺序一致。 */
-const PROVIDER_ORDER = ["zai", "bigmodel"];
-const PROVIDER_GROUP_LABEL: Record<string, string> = { zai: "Z.AI", bigmodel: "BigModel" };
+const PROVIDER_ORDER = ["zai", "bigmodel", "zai_cn"];
+const PROVIDER_GROUP_LABEL: Record<string, string> = {
+  zai: "Z.AI",
+  bigmodel: "BigModel",
+  zai_cn: "Z.AI 国内",
+};
 
 /** 与 services OAuthAccountEntry 对齐的展示结构（UI 侧本地声明，避免跨包类型耦合）。 */
 interface AccountEntry {
@@ -471,7 +475,7 @@ export function AccountSettingsSection({
             batchRunning={autoClaimBatchRunning}
             headerExtra={
               <div role="tablist" className="flex items-center gap-1">
-                {["zai", "bigmodel"].map((tab) => (
+                {PROVIDER_ORDER.map((tab) => (
                   <button
                     key={tab}
                     type="button"

@@ -110,7 +110,10 @@ export function getStartPlanBusyAdmissionRetryDelayMs(input: {
   state: RegularTurnLoopState;
   turnNumber: number;
 }): number | undefined {
-  if (input.turnNumber <= 0) return undefined;
+  // 首轮的第一个模型步骤保持上游「不重试」语义（runtime-start-plan-first-admission-busy-no-retry）；
+  // 但长任务跑到第 2+ 个模型步骤时工具已经执行过，撞上并发限制和后续轮次一样值得退避重试。
+  // turnNumber 只在整轮结束后自增，首轮跑几分钟仍为 0，不能只用它区分。
+  if (input.turnNumber <= 0 && input.state.modelStepCount === 0) return undefined;
   if (!START_PLAN_BUSY_RETRY_PROVIDER_IDS.has(input.providerId)) return undefined;
   if (!isStartPlanBusyStreamRecoveryFailure(input.error)) return undefined;
   // 与断流恢复共用 10 次预算：计数被断流恢复消耗过后，这里从对应的退避档继续，
@@ -218,6 +221,8 @@ export async function recoverPartialAssistantOutputFailure(input: {
   assistantCreatedAt: number;
   discardedReasoningBytes: number;
   discardedTextBytes: number;
+  /** 未提交工具调用的参数增量；只参与「是否有 tail 可丢弃」判断，不进 discarded 事件。 */
+  discardedToolInputBytes?: number;
   error: unknown;
   options: {
     assistantMessageId: MessageId;
@@ -230,7 +235,10 @@ export async function recoverPartialAssistantOutputFailure(input: {
   turnAbortListener: () => void;
 }): Promise<boolean> {
   if (
-    input.discardedReasoningBytes + input.discardedTextBytes <= 0 ||
+    input.discardedReasoningBytes +
+      input.discardedTextBytes +
+      (input.discardedToolInputBytes ?? 0) <=
+      0 ||
     !isRetryableStreamRecoveryFailure(input.error)
   ) {
     return false;

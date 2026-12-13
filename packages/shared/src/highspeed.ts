@@ -198,7 +198,12 @@ export interface HighspeedPrepareTurnParams {
  */
 export interface HighspeedTurnExecution {
   modelSelection: ModelSelection;
-  requestAuth: { apiKey: string; headers: Record<string, string> };
+  requestAuth: {
+    apiKey: string;
+    headers: Record<string, string>;
+    /** XCode fork：Host 下发的官方 UA（官方平台最新版本）；高速网关属于官方网关，agent 采用它。 */
+    sourceUserAgent?: string;
+  };
   /**
    * 加速请求任何失败时退回原模型跑完本轮；卡过期（3402）与其他失败按规则给出不同原因。
    * 退回目标 `target` 是抽卡时的提交选择（会话原模型 + 档位），CLI 优先用它，缺省才退回会话常驻选择。

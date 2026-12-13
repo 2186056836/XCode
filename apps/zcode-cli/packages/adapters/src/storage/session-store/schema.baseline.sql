@@ -181,7 +181,7 @@ CREATE TABLE session (
         time_compacting integer,
         time_archived integer
       , task_type text not null default 'interactive', title_source text not null default 'first_input'
-        check(title_source in ('default', 'first_input', 'generated', 'custom')), title_message_id text, time_title_updated integer, trace_id text, time_deleted integer, last_outcome text);
+        check(title_source in ('default', 'first_input', 'generated', 'custom')), title_message_id text, time_title_updated integer, trace_id text, time_deleted integer, last_outcome text, owner_project_path text);
 
 CREATE TABLE session_entry (
         id text primary key,
@@ -215,7 +215,7 @@ CREATE TABLE session_purge (
         workspace_path text not null,
         workspace_identity text,
         state text not null check(state in ('deleting', 'deleted'))
-      );
+      , owner_project_path text);
 
 CREATE TABLE session_runtime_presence (
         session_id text not null,
@@ -431,6 +431,8 @@ CREATE INDEX dwf_node_artifact_idx on dwf_node(run_id, artifact_id);
 CREATE INDEX dwf_node_run_idx on dwf_node(run_id);
 
 CREATE INDEX dwf_run_cwd_idx on dwf_run(cwd, time_updated);
+
+CREATE INDEX dwf_run_parent_session_idx on dwf_run(parent_session_id);
 
 CREATE INDEX input_history_project_time_idx
         on input_history(project_id, time_created desc, id desc);

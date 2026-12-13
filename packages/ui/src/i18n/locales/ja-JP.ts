@@ -1,5 +1,41 @@
 /** Japanese translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const jaJP: Record<string, string> = {
+  "newTab.unavailable": "この環境では利用できません",
+  "newTab.open": "開く",
+  "newTab.recent": "最近開いたサイト",
+  "newTab.searchPlaceholder": "ファイルを検索、または URL を入力",
+  "newTab.filesPlaceholder": "ファイルを検索",
+  "newTab.openWebsite": "サイトを開く",
+  "newTab.results": "検索結果",
+  "newTab.loading": "ファイルを検索中…",
+  "newTab.searchError": "ファイルを検索できませんでした",
+  "newTab.retry": "再試行",
+  "newTab.noResults": "結果がありません",
+  "newTab.noRecent": "最近開いたサイトはありません",
+  "newTab.remove": "履歴から削除",
+  "newTab.showMore": "さらに表示",
+  "newTab.showLess": "折りたたむ",
+  "chat.capsule.todo.running": "進行中",
+  "chat.capsule.todo.completed": "完了",
+  "chat.capsule.todo.pending": "待機中",
+  "chat.capsule.files.one": "{count} ファイルを変更",
+  "chat.capsule.files": "{count} ファイルを変更",
+  "chat.capsule.activity.completed": "完了",
+  "chat.capsule.activity.stopped": "停止",
+  "chat.capsule.activity.failed": "失敗",
+  "chat.capsule.activity.running": "実行中",
+  "chat.capsule.activity.finished": "終了",
+  "chat.capsule.activity.history": "アクティビティ履歴",
+  "chat.capsule.activityLabel": "アクティビティ",
+  "chat.capsule.staged": "ステージ済み",
+  "chat.capsule.unstaged": "未ステージ",
+  "chat.capsule.fileChanged": "変更あり",
+  "chat.capsule.goal.failed": "失敗",
+  "chat.capsule.goal.verified": "完了",
+  "chat.capsule.goal.verifying": "検証中",
+  "chat.capsule.goal.paused": "一時停止中",
+  "chat.capsule.goal.notSatisfied": "未達成",
+
   "plugin.discovery.installAndEnable": "インストールしてこのワークスペースで有効にする",
   "plugin.discovery.enableInWorkspace": "このワークスペースで有効にする",
   "plugin.discovery.workspaceInstall":
@@ -375,6 +411,10 @@ const jaJP: Record<string, string> = {
   "remote.error.hostNotFound.reason": "ホスト名を確認するか、IP アドレスを試してください。",
   "remote.error.hostKeyChanged.reason":
     "デバイスの ID が保存済みの記録と異なります。known hosts を更新する前に、管理者に確認してください。",
+  "remote.error.sourceServerReleaseDnsFailed":
+    "リモートサービスのダウンロード先を名前解決できません",
+  "remote.error.sourceServerReleaseDnsFailed.reason":
+    "この端末のネットワークまたは ZCode のプロキシ設定を確認してください。",
   "remote.error.downloadFailed.reason":
     "インストールパッケージをダウンロードできませんでした。接続を確認して再試行してください。",
   "remote.error.uploadFailed.reason":
@@ -902,7 +942,7 @@ const jaJP: Record<string, string> = {
   "conversationShare.error.invalidSelection":
     "選択した会話が変更されました。共有パネルを開き直して、もう一度選択してください。",
   "conversationShare.error.invalidConversation":
-    "選択した会話は公開できません。具体的な問題を確認して再試行してください。",
+    "選択した会話は公開できません。最近選択したターンの選択を解除して再試行してください。解決しない場合は、エラー詳細のリクエスト ID をコピーして報告してください。",
   "conversationShare.error.runningTurn":
     "選択したターンがまだ実行中です。選択を外すか、完了するまで待ってから共有してください。",
   "conversationShare.error.streamingRow":
@@ -1013,8 +1053,11 @@ const jaJP: Record<string, string> = {
   "conversationShare.issue.deselectTurn": "このターンの選択を外す",
   "conversationShare.issue.retryPreflight": "再チェック",
   "conversationShare.issue.more": "ほかに {count} 件の問題があります（非表示）。",
-  "conversationShare.warning.summary":
-    "共有しました。{count} 個のファイルはスキップされ、リンクには含まれていません。",
+  "conversationShare.warning.banner": "一部の内容は共有に完全には含まれていません",
+  "conversationShare.warning.details": "詳細を表示",
+  "conversationShare.warning.popoverTitle": "完全には含まれていない内容",
+  "conversationShare.warning.groupFiles": "アップロードされなかったファイル",
+  "conversationShare.warning.groupDegraded": "簡略表示",
   "conversationShare.warning.artifactSkipped":
     "ターン {turnOrdinal}: {artifactDisplayName}を読み込めなかったためスキップしました。共有が必要な場合は、ファイルを再生成してもう一度共有してください。",
   "conversationShare.warning.inputAttachmentSkipped":
@@ -1025,6 +1068,10 @@ const jaJP: Record<string, string> = {
     "ターン {turnOrdinal}: {artifactDisplayName}（{artifactType}）は対応していないため、スキップしました。対応形式: {allowedFormats}。",
   "conversationShare.warning.artifactChangedSkipped":
     "ターン {turnOrdinal}: {artifactDisplayName}は共有前に変更されたため、スキップしました。",
+  "conversationShare.warning.toolPresentationUnavailable":
+    "ターン {turnOrdinal}: {actual} 件のツール結果（ファイル差分、ターミナル出力など）は共有ページでテキストのみ表示されます。",
+  "conversationShare.warning.toolPresentationLimit":
+    "{actual} 件のツール結果が共有の表示上限（コンテンツブロック {limit} 個）を超えたため、共有ページではテキストのみ表示されます。",
   "conversationShare.partial.panelLabel": "共有する会話を選択",
   "conversationShare.partial.empty": "共有できる完了済みの会話はありません",
   "conversationShare.preflight.reviewIssues": "共有の問題を確認",
@@ -1035,8 +1082,6 @@ const jaJP: Record<string, string> = {
     "この共有をチェックできません。以下の指示に従ってください。",
   "conversationShare.partial.preflightBlocked":
     "一部の内容は共有できません。先に以下の問題を解決してください。",
-  "conversationShare.partial.preflightSkipped":
-    "{count} 個のファイルは共有に含まれません。続行するとスキップされます。",
   "conversationShare.partial.preflightDeferred":
     "一部のファイルはまだチェックできません。公開時に再度確認されます。",
   "conversationShare.publish.failedTitle": "共有の公開に失敗しました",
@@ -1808,6 +1853,7 @@ const jaJP: Record<string, string> = {
   "sidePane.workflowActor": "ワークフローのサブエージェント",
   "sidePane.workflowScript": "スクリプトのステップ",
   "sidePane.workflowArtifact": "成果物",
+  "sidePane.attachmentPreview": "添付ファイル",
   "subagentDirectory.title": "サブエージェント",
   "subagentDirectory.running": "実行中",
   "subagentDirectory.runningEmpty": "実行中のサブエージェントはありません",
@@ -1817,13 +1863,11 @@ const jaJP: Record<string, string> = {
   "subagentDirectory.status.running": "実行中",
   "subagentDirectory.status.waiting": "待機中",
   "subagentDirectory.status.blocked": "ブロック中",
+  "subagentDirectory.status.parked": "バックグラウンド作業を待機中",
   "subagentDirectory.status.success": "完了",
   "subagentDirectory.status.failed": "失敗",
   "subagentDirectory.status.cancelled": "キャンセル済み",
   "subagentDirectory.status.lost": "消失",
-  "chat.statusPanel.endedAgents": "終了",
-  "chat.statusPanel.endedWorkflows": "終了したワークフロー",
-  "chat.statusPanel.workflowsLive": "{count} 件実行中",
   "workflowDirectory.title": "ワークフローの実行履歴",
   "workflowDirectory.running": "実行中",
   "workflowDirectory.runningEmpty": "実行中のワークフローはありません",
@@ -1847,6 +1891,7 @@ const jaJP: Record<string, string> = {
   "chat.selections.commentAdd": "コメントを追加",
   "chat.selections.commentDeleted": "注釈を削除しました",
   "chat.selections.commentUndo": "元に戻す",
+  "chat.selections.sentTitle": "メッセージと一緒に送信済み",
   "chat.selections.listHeader": "次のメッセージに {count} 件の注釈を添付します",
   "chat.selections.listHint": "番号は本文と対応",
   "chat.selections.removeAll": "すべての注釈を削除",
@@ -1859,7 +1904,6 @@ const jaJP: Record<string, string> = {
   "chat.selections.type.reasoning": "推論",
   "chat.selections.type.tool": "ツールの結果",
   "chat.selections.limit.single": "1 件の注釈で引用できるのは 8,000 文字までです。",
-  "chat.selections.limit.count": "注釈は最大 8 件まで追加できます。",
   "chat.selections.limit.total": "注釈で引用できるのは合計 16,000 文字までです。",
   "sidePane.launcher.selection-side-conversation": "サイドペインで会話を続けます。",
   "sidePane.launcher.sites": "サイト、デプロイ、使用状況を表示します。",
@@ -1876,6 +1920,8 @@ const jaJP: Record<string, string> = {
   "sidePane.openFileEmpty": "ファイルが見つかりません。",
   "sidePane.openFile.category": "ファイル",
   "sidePane.openFile.emptyQuery": "入力してファイルを検索",
+  "sidePane.agentReview": "エージェントの変更",
+  "sidePane.repositoryReview": "Git の変更",
   "sidePane.review": "レビュー",
   "pluginUi.loading": "プラグイン UI を読み込み中...",
   "pluginUi.loadFailed": "プラグイン UI を読み込めませんでした。",
@@ -2092,6 +2138,33 @@ const jaJP: Record<string, string> = {
     "現在のワークスペースの Git ステータスと変更ファイルを読み込んでいます。",
   "git.error.title": "Git の変更を読み込めませんでした",
   "git.error.description": "Git がエラーを返しました: {message}",
+  "git.branchComparison.truncated":
+    "変更されたファイルが多すぎるため、{shown} 件のみ表示しています。",
+  "git.branchComparison.truncatedHelp.title": "一部のファイルのみ表示される理由",
+  "git.branchComparison.truncatedHelp.body":
+    "現在のブランチとアップストリームの間で変更されたファイルが多すぎます。パネルの応答性を保つため、Git の出力が {limit} を超えると読み取りを止め、残りのファイルは表示しません。",
+  "git.branchComparison.truncatedHelp.hint":
+    "アップストリームが正しくない場合は、追跡ブランチを変更して更新してください。ターミナルで git diff --stat を実行すると、すべての変更を確認できます。",
+  "git.branchComparison.help.shownLabel": "表示",
+  "git.branchComparison.help.shownOfTotal": "{shown} / {total} 件のファイル",
+  "git.branchComparison.help.shownOnly": "{shown} 件のファイル",
+  "git.branchComparison.help.compareLabel": "比較",
+  "git.branchComparison.noCommonHistory.title": "アップストリームブランチと比較できません",
+  "git.branchComparison.noCommonHistory.description":
+    "現在のブランチと {upstream} には共通のコミット履歴がありません。",
+  "git.branchComparison.noCommonHistory.helpTitle": "比較できない理由",
+  "git.branchComparison.noCommonHistory.helpBody":
+    "「ブランチのすべての変更」には、現在のブランチとアップストリームの共通コミットが必要です。{branch} が追跡する {upstream} は {branch} と共通の履歴がありません。主な原因：",
+  "git.branchComparison.noCommonHistory.reasonWrongUpstream":
+    "誤ったアップストリームを追跡している",
+  "git.branchComparison.noCommonHistory.reasonForcePush":
+    "アップストリームが force push で別の履歴になった",
+  "git.branchComparison.noCommonHistory.reasonShallow":
+    "シャロークローン（--depth）に共通コミットがない",
+  "git.branchComparison.noCommonHistory.helpHint":
+    "追跡ブランチを変更して更新してください。ステージされていない変更とステージ済みの変更には影響しません。",
+  "git.help.open": "詳細を表示",
+  "git.branchComparison.truncatedShort": "差分が大きすぎます",
   "git.empty.gitUnavailableTitle": "この環境では Git を利用できません",
   "git.empty.gitUnavailableDescription":
     "先に Git をインストールするか、現在の実行環境で git コマンドを実行できることを確認してください。",
@@ -2316,6 +2389,11 @@ const jaJP: Record<string, string> = {
   "codeViewer.empty": "ファイルは空です",
   "codeViewer.fileTooLarge":
     "このファイルはプレビューの上限 256 KB を超えています。内容をすべて表示するには別のエディターで開いてください。",
+  "codeViewer.partialPreview": "先頭 512 KB のみ表示",
+  "codeViewer.partialPreviewHint":
+    "ファイルが大きいため、先頭 512 KB のみ表示しています。すべての内容を見るには「開く」を使用してください。",
+  "codeViewer.partialPreviewBanner":
+    "ファイルがプレビューの上限を超えています。他のツールで開いてください。",
   "codeViewer.viewCode": "コードを表示",
   "codeViewer.viewDiff": "差分を表示",
   "codeViewer.openSourcePreview": "ソースプレビュー",
@@ -2390,6 +2468,7 @@ const jaJP: Record<string, string> = {
   "appHeader.openInFileManagerFailed": "システムのファイルマネージャーで開けませんでした",
   "appHeader.openInEditor": "{editor}で開く",
   "appHeader.selectOpenApp": "アプリを選択",
+  "appHeader.editorName.explorer": "エクスプローラー",
   "appHeader.copyPath": "パスをコピー",
   "fileActions.saved": "保存しました",
   "fileActions.downloadStarted": "ダウンロードを開始しました",
@@ -2450,7 +2529,7 @@ const jaJP: Record<string, string> = {
   "titleBar.menu.help.exportLogs": "ログをエクスポート",
   "titleBar.menu.help.toggleDevTools": "開発者ツールの切り替え",
   "titleBar.menu.help.resourceManager": "リソースマネージャー",
-  "titleBar.menu.help.toggleXCodeStdioTap": "エージェントの stdio 通信をキャプチャ",
+  "titleBar.menu.help.toggleZCodeStdioTap": "エージェントの stdio 通信をキャプチャ",
   "titleBar.menu.help.clearAllData": "すべてのデータを消去",
 
   // Directory browser
@@ -2493,6 +2572,12 @@ const jaJP: Record<string, string> = {
   "updateDialog.downloadingAction": "ダウンロード中",
   "updateDialog.downloadProgress": "ダウンロードの進行状況",
   "updateDialog.restartToUpdate": "再起動してアップデート",
+  "updateDialog.verifyingInstaller": "インストーラーを検証中…",
+  "updateDialog.installerVerificationUnavailable": "現在、インストーラーを検証できません。",
+  "updateDialog.installerSignatureInvalid":
+    "インストーラーのデジタル署名が無効です。インストールを中止しました。",
+  "updateDialog.retryVerification": "検証を再試行",
+  "updateDialog.keepCurrentVersion": "現在のバージョンを使い続ける",
   "updateDialog.skipVersion": "このバージョンをスキップ",
   "updateDialog.later": "後で",
   "update.toast.upToDate": "最新バージョン (v{version}) を使用しています",
@@ -2526,6 +2611,9 @@ const jaJP: Record<string, string> = {
     "ページのエラーは捕捉されたため、アプリが空白画面になることはありません。まず再試行し、問題が続く場合はアプリを再読み込みしてください。",
   "appError.retry": "再試行",
   "appError.reload": "アプリを再読み込み",
+  "appError.restart": "アプリを再起動",
+  "appError.restartHint":
+    "再起動するとすべてのアプリウィンドウが閉じ、未保存の内容が失われる場合があります。",
   "appError.hint": "調査のため診断情報を記録しました。",
   "appError.details": "コンポーネントスタックを表示",
   "appError.unknown": "不明なエラー",
@@ -3415,7 +3503,7 @@ const jaJP: Record<string, string> = {
   "chat.previewCards.video": "動画",
   "chat.previewCards.audio": "音声",
   "chat.previewCards.openExternal": "ブラウザで開く",
-  "chat.message.link.openInXCode": "XCode で開く",
+  "chat.message.link.openInZCode": "ZCode で開く",
   "chat.previewCards.previewInSidePane": "プレビュー",
   "chat.previewCards.openDefaultApp": "既定のアプリで開く",
   "chat.previewCards.openWith": "このアプリで開く",
@@ -3517,6 +3605,7 @@ const jaJP: Record<string, string> = {
   "settings.shortcuts.command.switchTheme": "ライト/ダークテーマの切り替え",
   "settings.shortcuts.command.toggleSidePane": "サイドペインの表示切り替え",
   "settings.shortcuts.command.toggleSidePaneFullView": "フルビューの切り替え",
+  "settings.shortcuts.command.toggleVoiceInput": "音声入力の開始/終了",
   "settings.shortcuts.command.toggleTerminal": "ターミナルの表示切り替え",
   "settings.shortcuts.command.previousConversation": "前のタスク",
   "settings.shortcuts.command.nextConversation": "次のタスク",
@@ -3572,6 +3661,19 @@ const jaJP: Record<string, string> = {
   "settings.nativeSearchEnhancements": "Find と Grep の強化",
   "settings.nativeSearchEnhancementsDescription":
     "新しいセッションとアプリ再起動後に復元されたセッションで、強化版の Find と Grep を使用します。実行中のセッションは現在の設定を維持します。Windows では Find は変更されません。",
+  "settings.totalTokensReminder": "トークン予算リマインダー",
+  "settings.totalTokensReminderDescription":
+    "新しいセッションとアプリ再起動後に復元されたセッションで、固定のトークン予算とターンごとの残量をモデルに伝えます。通知のみで、実際の使用量は制限しません。実行中のセッションは現在の設定を維持します。",
+  "settings.agentAlwaysBackground": "サブエージェントを常にバックグラウンドで実行",
+  "settings.agentAlwaysBackgroundDescription":
+    "サブエージェントは常にバックグラウンドで起動し、結果は後のターンで届きます。実行中も他の作業を続けられます。オフにするとモデルが選択し、要求しない限りフォアグラウンドで実行します。新しいセッションとアプリ再起動後に復元されたセッションで有効です。実行中のセッションは現在の設定を維持します。",
+  "settings.replyLanguage": "応答言語",
+  "settings.replyLanguageDescription":
+    "エージェントはこの言語で応答します。空欄の場合は会話の言語に合わせます。",
+  "settings.replyLanguagePlaceholder": "例：日本語、English、简体中文",
+  "settings.replyLanguageSaveError": "応答言語を保存できませんでした",
+  "settings.replyLanguageLocalOnly":
+    "応答言語はローカルのデスクトップでのみ設定できます。デスクトップアプリで 設定 → 動作とツール を開いてください。",
   "settings.memory": "メモリ",
   "settings.personalization.title": "パーソナライズ",
   "settings.personalization.description":
@@ -3909,6 +4011,30 @@ const jaJP: Record<string, string> = {
     "証明書の設定を保存しました。反映にはアプリの再起動が必要です。",
   "settings.browser.data.section": "ブラウザデータ",
   "settings.browser.desktopOnly": "ブラウザデータは XCode デスクトップアプリでのみ管理できます。",
+  "settings.browser.otherBrowser.defaultBrowser": "既定のブラウザ",
+  "settings.browser.otherBrowser.defaultBrowserDescription":
+    "内蔵ブラウザか、Google Chrome などの外部ブラウザを選択します。",
+  "settings.browser.otherBrowser.option.iab": "内蔵ブラウザ",
+  "settings.browser.otherBrowser.option.chrome": "Google Chrome",
+  "settings.browser.otherBrowser.option.edge": "Microsoft Edge",
+  "settings.browser.otherBrowser.saveError": "既定のブラウザ設定を保存できませんでした。",
+  "settings.browser.otherBrowser.control.chrome": "自分の Google Chrome を操作",
+  "settings.browser.otherBrowser.control.edge": "自分の Microsoft Edge を操作",
+  "settings.browser.otherBrowser.connected": "接続済み",
+  "settings.browser.otherBrowser.notInstalled":
+    "拡張機能が見つかりません。{browser} に「ZCode Browser Bridge」拡張機能をインストールしてください。",
+  "settings.browser.otherBrowser.steps.chrome":
+    "インストール方法：ブラウザで {url} を開き、右上の「デベロッパー モード」をオンにしてから、左上に表示される「パッケージ化されていない拡張機能を読み込む」をクリックし、下のフォルダを選択します。",
+  "settings.browser.otherBrowser.steps.edge":
+    "インストール方法：ブラウザで {url} を開き、左側のサイドバー下部にある「開発者モード」をオンにします。次に、ページ上部の「開発者向けオプション」にある「展開して読み込み」をクリックし、下のフォルダを選択します。",
+  "settings.browser.otherBrowser.extensionsPageCopied":
+    "コピーしました。ブラウザに貼り付けて開いてください。",
+  "settings.browser.otherBrowser.extensionsPageFailed":
+    "拡張機能ページを開けませんでした。ブラウザのアドレスバーに {url} と入力してください。",
+  "settings.browser.otherBrowser.openFolder": "拡張機能フォルダを開く",
+  "settings.browser.otherBrowser.openFailed": "拡張機能フォルダを開けませんでした。",
+  "settings.browser.otherBrowser.unavailable":
+    "接続ポートが使用中です。余分な ZCode を終了してから ZCode を再起動してください。",
   "settings.browser.import.title": "Chrome のサインイン状態をインポート",
   "settings.browser.import.description":
     "Chrome のサインイン状態を内蔵ブラウザに一度取り込むと、AI がサインイン済みのサイトを開けるようになり、作業がスムーズになります。",
@@ -4129,6 +4255,11 @@ const jaJP: Record<string, string> = {
   "settings.mcp.form.createDescription": "新しい MCP の構成を入力し、保存すると一覧に戻ります。",
   "settings.mcp.form.editDescription": "現在の MCP の構成を変更し、保存すると一覧に戻ります。",
   "settings.mcp.form.jsonParseError": "JSON の解析に失敗しました",
+  "settings.mcp.form.jsonMultipleServers":
+    "JSON モードでは一度に 1 つの MCP サーバーしか編集できません",
+  "settings.mcp.form.jsonInvalidServerConfig":
+    "JSON の内容が有効な MCP サーバー設定オブジェクトではありません",
+  "settings.mcp.form.jsonMissingServerName": "JSON モードではサーバー名が必要です",
   "settings.mcp.form.envOptional": "環境変数（任意）",
   "settings.mcp.form.headersOptional": "ヘッダー（任意）",
   "settings.mcp.form.mode.form": "フォーム",
@@ -4143,6 +4274,9 @@ const jaJP: Record<string, string> = {
   "settings.mcp.form.protocolVersion.auto": "自動（推奨）",
   "settings.mcp.form.protocolVersion.legacy": "レガシー互換",
   "settings.mcp.form.protocolVersion.modern": "v2",
+  "settings.mcp.form.shareProcess": "同じプロジェクトのセッション間でプロセスを共有",
+  "settings.mcp.form.shareProcessHint":
+    "状態を持つサーバーはセッション間で状態を共有する場合があります",
   "settings.mcp.form.type.stdio": "stdio（ローカルコマンド）",
   "settings.mcp.form.type.sse": "SSE（Server-Sent Events）",
   "settings.mcp.form.command": "コマンド",
@@ -4256,7 +4390,10 @@ const jaJP: Record<string, string> = {
   "settings.modelProvider.apiFormat.short.anthropicMessages": "Anthropic",
   "settings.modelProvider.apiFormat.title.chatCompletions": "Chat completions",
   "settings.modelProvider.apiFormat.title.responses": "Responses",
+  "settings.modelProvider.apiFormat.title.googleInteractions": "Google Interactions",
+  "settings.modelProvider.apiFormat.title.googleGenerateContent": "Google generateContent",
   "settings.modelProvider.apiFormat.title.anthropicMessages": "Anthropic messages",
+  "settings.modelProvider.apiFormat.title.mmsp": "MMSP",
   "settings.modelProvider.anthropicEndpoint": "Anthropic エンドポイント",
   "settings.modelProvider.anthropicEndpointPlaceholder": "例: https://api.anthropic.com",
   "settings.modelProvider.openaiEndpoint": "OpenAI エンドポイント",
@@ -4266,6 +4403,22 @@ const jaJP: Record<string, string> = {
     "例: https://generativelanguage.googleapis.com",
   "settings.modelProvider.endpointNoMatch": "一致するエンドポイントはありません",
   "settings.modelProvider.apiKey": "API Key",
+  "settings.modelProvider.apiKeyPool.title": "API key pool",
+  "settings.modelProvider.apiKeyPool.description": "With multiple keys, each model request picks one by strategy; the API key above is the default key, joins rotation when not in the pool, and is used for fetching models and connectivity tests.",
+  "settings.modelProvider.apiKeyPool.add": "Add key",
+  "settings.modelProvider.apiKeyPool.empty": "Not enabled. Add keys to start rotating.",
+  "settings.modelProvider.apiKeyPool.labelPlaceholder": "Label",
+  "settings.modelProvider.apiKeyPool.keyPlaceholder": "API key",
+  "settings.modelProvider.apiKeyPool.delete": "Delete",
+  "settings.modelProvider.apiKeyPool.moveUp": "Move up",
+  "settings.modelProvider.apiKeyPool.moveDown": "Move down",
+  "settings.modelProvider.apiKeyPool.showKey": "Show key",
+  "settings.modelProvider.apiKeyPool.hideKey": "Hide key",
+  "settings.modelProvider.apiKeyPool.strategy": "Rotation strategy",
+  "settings.modelProvider.apiKeyPool.roundRobin": "Round-robin",
+  "settings.modelProvider.apiKeyPool.fillFirst": "Fill first",
+  "settings.modelProvider.apiKeyPool.sticky": "Sticky uses",
+  "settings.modelProvider.apiKeyPool.emptyKeyHint": "Add at least one valid key to enable rotation.",
   "settings.modelProvider.apiKeyPlaceholder": "API Key を入力",
   "settings.modelProvider.apiKeyDisabledHint":
     "このプロバイダーを有効にするには API Key を設定してください。",
@@ -5428,6 +5581,10 @@ const jaJP: Record<string, string> = {
     "このモデルがサポートする推論の強度を選択してください",
   "settings.subagents.reasoningUnavailable": "推論の強度は利用できません",
   "settings.subagents.model.inherit": "継承",
+  "settings.subagents.model.defaultBuiltIn": "デフォルト",
+  "settings.subagents.model.defaultBuiltIn.tooltip":
+    "セッションがコーディングプランの GLM-5.4 / GLM-5.3 の場合は GLM-5.3-Flash、それ以外はメインモデルに従う",
+  "settings.subagents.model.followMain": "メインモデルに従う",
   "settings.subagents.model.defaultMain": "デフォルトを継承",
   "settings.subagents.model.select": "モデルを選択",
   "settings.subagents.model.main": "メイン",
@@ -5516,6 +5673,8 @@ const jaJP: Record<string, string> = {
     "現在のプロジェクトの利用可能なセッションで、このプラグインを開いてください。",
   "settings.plugins.store.ui.unavailable":
     "このプロジェクトで利用できるプラグイン UI はありません。プラグインが有効になっているか確認してください。",
+  "settings.plugins.store.ui.disabledInWorkspace":
+    "このプラグインは現在のプロジェクトで無効です。プラグイン管理で現在のプロジェクト向けに有効にしてから開いてください。",
   "settings.plugins.store.ui.chooseSurface": "プラグインのインターフェースを選択",
   "settings.plugins.store.ui.preview": "プレビューを拡大",
   "settings.plugins.store.ui.capability":
@@ -5635,6 +5794,15 @@ const jaJP: Record<string, string> = {
   "settings.plugins.updateAll.aborted":
     "プラグインのスコープが変更されたため、一括更新を停止しました。{count} 個のプラグインを更新済みです",
   "settings.plugins.list.updateAvailable": "更新",
+  "settings.plugins.workspaceTrust.pending": "信頼待ち",
+  "settings.plugins.workspaceTrust.pendingHint":
+    "このプラグインはプロジェクト設定から来ており、信頼するまで読み込まれません。信頼すると、新しいセッションでフック、MCP、スキル、コマンド、エージェントが実行されます。",
+  "settings.plugins.workspaceTrust.trust": "信頼する",
+  "settings.plugins.workspaceTrust.trusted":
+    "{plugin} を信頼しました。新しいセッションで有効になります。",
+  "settings.plugins.workspaceTrust.changed":
+    "{plugin} の宣言が変更されました。確認してから再度信頼してください。",
+  "settings.plugins.workspaceTrust.failed": "{plugin} を信頼できませんでした",
   "settings.plugins.list.versionChanged": "変更あり",
   "settings.plugins.restore": "復元",
   "settings.plugins.restorableBuiltins.title": "組み込みプラグインを復元",
@@ -5825,7 +5993,12 @@ const jaJP: Record<string, string> = {
   "settings.hooks.review.trust": "信頼する",
   "settings.hooks.review.notice":
     "フックはサンドボックスの外で実行される可能性があるため、最近インストールまたは変更されたフックを確認してください",
+  "settings.hooks.review.worktreeNotice":
+    "信頼はソースリポジトリ {path} とその worktree の両方に適用されます",
   "settings.hooks.review.unavailable": "この接続ではこのフックを信頼できません。",
+  "settings.hooks.review.scriptUnavailable": "スクリプトがないか読み取れません",
+  "settings.hooks.review.scriptUnbound":
+    "信頼の対象はこのコマンドだけで、呼び出すスクリプトは確認しません。スクリプトが変更されても再度の信頼は求められません。内容を紐付けるには、ワークスペースのスクリプトを相対パスで直接呼び出してください（Windows では process 形式を使用）。",
   "settings.hooks.review.reason.review_superseded":
     "レビューが更新されました。もう一度確認してください",
   "settings.hooks.review.reason.snapshot_mismatch":
@@ -6131,7 +6304,8 @@ const jaJP: Record<string, string> = {
   "chat.message.forking": "フォーク中...",
   "chat.message.fork.unavailable": "タスク完了後にフォークできます",
   "chat.message.fork.unsupported": "現在のエージェントはまだフォークをサポートしていません",
-  "chat.message.fork.failed": "セッションをフォークできませんでした: {error}",
+  "chat.message.fork.failed":
+    "セッションをフォークできませんでした。しばらくしてから再試行してください。",
   "chat.message.fork.derivedFrom": "会話からフォーク",
   "chat.message.fork.derivedFromMissing": "以前の会話からフォーク（追跡情報は失われました）",
   "chat.message.fork.parentMissing": "元の会話は存在しません",
@@ -6332,60 +6506,23 @@ const jaJP: Record<string, string> = {
   "chat.target.status.paused": "一時停止中",
   "chat.target.status.budget_limited": "予算上限",
   "chat.target.status.complete": "完了",
-  "chat.target.pause": "ゴールを一時停止",
-  "chat.target.resume": "ゴールを再開",
+  "chat.target.elapsed": "経過 {duration}",
+  "chat.target.pause": "一時停止",
+  "chat.target.resume": "再開",
   "chat.target.clear": "ゴールをクリア",
-  "chat.summaryPanel.title": "ステータス",
   "chat.summaryPanel.duration.hours": "時間",
   "chat.summaryPanel.duration.minutes": "分",
   "chat.summaryPanel.duration.seconds": "秒",
-  "chat.summaryPanel.showMini": "カプセルに折りたたむ",
-  "chat.summaryPanel.showPanel": "ステータスを展開",
-  "chat.summaryPanel.displayMode": "ステータスパネルの表示モード",
-  "chat.summaryPanel.displayModeAuto": "自動で展開",
-  "chat.summaryPanel.displayModeExpanded": "常に展開",
-  "chat.summaryPanel.displayModeCollapsed": "常に折りたたむ",
-  "chat.summaryPanel.runningBackgroundTasks": "実行中のバックグラウンドタスク",
-  "chat.summaryPanel.runningBackgroundTasksMiniValue": "バックグラウンド {count} 件",
-  "chat.summaryPanel.runningBackgroundTasksMiniValuePlural": "バックグラウンド {count} 件",
   "chat.summaryPanel.stopRunningBackgroundTask": "実行中のバックグラウンドタスクを停止",
   "chat.summaryPanel.stopRunningSubagent": "実行中のサブエージェントを停止",
   "chat.summaryPanel.stopSubagentFailed":
     "サブエージェントを停止できませんでした。再試行してください。",
   "chat.summaryPanel.openRunningSubagentSession": "サブエージェントのセッションを開く",
-  "chat.composer.backgroundWorks.tooltipTerminal": "実行中のターミナルを開く",
-  "chat.composer.backgroundWorks.tooltipAgent": "実行中のエージェントを開く",
-  "chat.composer.backgroundWorks.tooltipWorkflow": "実行中のワークフローを開く",
-  "chat.composer.backgroundWorks.tooltipWorkflowDetails": "ワークフローの詳細を開く",
-  "chat.composer.backgroundWorks.tooltipMixed": "実行中のターミナルとエージェントを開く",
-  "chat.composer.backgroundWorks.ariaLabel":
-    "実行中のバックグラウンドタスクを開く: Bash {bashCount} 件、ワークフロー {workflowCount} 件、サブエージェント {subagentCount} 件、合計 {count} 件",
   "chat.summaryPanel.goalIterationValue": "反復 {count}",
-  "chat.summaryPanel.todoGoalIterationGroup": "反復 {count}",
-  "chat.summaryPanel.todoSessionGroup": "セッション",
-  "chat.statusPanel.environment": "Git ツール",
-  "chat.statusPanel.changes": "変更",
-  "chat.statusPanel.branch": "ブランチ",
-  "chat.statusPanel.commitPush": "コミット / プッシュ",
-  "chat.statusPanel.clean": "変更なし",
-  "chat.statusPanel.goal": "ゴール",
-  "chat.statusPanel.sessionPlans": "プラン",
-  "chat.statusPanel.planFallback": "プラン",
-  "chat.statusPanel.openPlan": "プランを開く: {title}",
-  "chat.statusPanel.todo": "進捗",
-  "chat.statusPanel.todoCompletedExpanded": "完了済み {count} 件を非表示",
-  "chat.statusPanel.todoCompletedFold": "完了済み {count} 件",
-  "chat.statusPanel.todoEarlierFold": "以前の {count} 件",
-  "chat.statusPanel.todoLaterFold": "以降の {count} 件",
-  "chat.statusPanel.todoWaitingExpanded": "待機中 {count} 件を非表示",
-  "chat.statusPanel.todoWaitingFold": "待機中 {count} 件",
-  "chat.statusPanel.terminals": "ターミナル",
-  "chat.statusPanel.agents": "エージェント",
-  "chat.statusPanel.workflows": "ワークフロー",
-  "chat.statusPanel.runningStatusValue": "バックグラウンドで {count} 件",
-  "chat.statusPanel.runningStatusValuePlural": "バックグラウンドで {count} 件",
-  "chat.statusPanel.runningAgentsValue": "{count} 件実行中",
-  "chat.statusPanel.runningAgentsValuePlural": "{count} 件実行中",
+  "chat.changeSummary.latest": "直近のファイル変更",
+  "chat.changeSummary.retry": "変更を読み込めません。再試行",
+  "chat.changeSummary.separateEdits": "個別の変更",
+  "chat.statusPanel.viewAllChanges": "すべての変更を表示",
   "chat.statusPanel.runningStop": "停止",
   "chat.toolbar.connection.switchFailed":
     "接続を切り替えられませんでした。もう一度選択して再試行してください。",
@@ -6414,8 +6551,12 @@ const jaJP: Record<string, string> = {
     "タスクを実行中です。モデルプロバイダーを切り替える前にタスクを完了してください。",
   "chat.toolbar.modelSwitch.lockedByRunningTask.short": "実行中",
   "chat.goal.runningBlocked": "現在のタスクが終了してからゴールを設定してください。",
+  "chat.goal.emptyObjective": "/goal の後にゴールを入力してください。",
+  "chat.goal.unsupportedCommand":
+    "ここではこのゴールコマンドを使用できません。/goal <目標> または /goal resume を使用してください。",
   "chat.goal.planModeBlocked":
     "プランモードではゴールを使用できません。続行するにはモードを切り替えてください。",
+  "chat.slash.app.plan.label": "プランモード",
   "chat.slash.app.plan.description": "プランモードを有効にする",
   "chat.compact.runningBlocked": "現在のタスクが終了してからコンテキストを圧縮してください。",
   "chat.compact.queued": "圧縮をキューに追加しました。順番に実行されます。",
@@ -7364,6 +7505,14 @@ const jaJP: Record<string, string> = {
   "chat.attachments.maxFiles": "添付ファイルは最大 {count} 個までです",
   "chat.attachments.maxFileSize": "添付ファイルは {sizeMb} MB 以下にしてください",
   "chat.attachments.readFailed": "添付ファイルの読み込みに失敗しました: {message}",
+  "chat.attachments.unreadable.missingContent":
+    "添付ファイル {filename} に読み取れる内容がありません。もう一度追加してください。",
+  "chat.attachments.unreadable.malformedData":
+    "添付ファイル {filename} のデータ形式が正しくありません。もう一度追加してください。",
+  "chat.attachments.unreadable.readFailed":
+    "添付ファイル {filename} を読み込めませんでした。もう一度追加してください。",
+  "chat.attachments.clipboardText.unsupported":
+    "このプラットフォームでは、貼り付けたテキストを添付ファイルにできません",
   "chat.attachments.missingInlineImageContent":
     "画像の添付ファイル {filename}の内容がありません。もう一度追加してください。",
   "chat.attachments.missingInlinePdfContent":
@@ -7383,6 +7532,9 @@ const jaJP: Record<string, string> = {
   "chat.attachments.preview.openText": "テキストの添付ファイルを開く",
   "chat.attachments.topicHistory": "トピックの履歴 · {count} 件のメッセージ",
   "chat.attachments.preview.openPdf": "PDF のプレビューを開く",
+  "chat.attachments.preview.openFile": "ファイルのプレビューを開く",
+  "chat.attachments.preview.attachmentUnavailable":
+    "この添付ファイルはプレビューできなくなりました。",
   "chat.attachments.preview.title": "画像のプレビュー",
   "chat.attachments.preview.pdfLoading": "PDF のプレビューを読み込み中…",
   "chat.attachments.preview.pdfUnavailable": "この PDF はプレビューできなくなりました。",
@@ -7479,6 +7631,8 @@ const jaJP: Record<string, string> = {
   "chat.slash.emptyResults": "一致するスラッシュコマンドはありません",
   // Errors
   "chat.error.connectionLost": "エージェントとの接続が切断されました",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "ZCode エージェントのランタイムが回収され、再接続に失敗しました",
   "chat.error.processExited": "エージェントのプロセスが予期せず終了しました",
   "chat.error.dismiss": "エラーを閉じる",
   "chat.error.retry": "再試行",
@@ -7871,7 +8025,6 @@ const jaJP: Record<string, string> = {
   "feedback.time.daysAgo": "{count} 日前",
   "feedback.time.submittedAt": "{time}に送信",
   "feedback.title.fallback": "ユーザーフィードバック",
-  "feedback.submit.notReported": "未報告",
   "feedback.tickets.newFeedback": "新しいフィードバック",
   "feedback.tickets.backToList": "一覧に戻る",
   "feedback.tickets.empty.title": "フィードバックはまだありません",
@@ -8108,6 +8261,8 @@ const jaJP: Record<string, string> = {
   "feedback.submit.submitting": "送信中",
   "feedback.submit.submit": "フィードバックを送信",
   "feedback.submit.screenshotLimit": "スクリーンショットは最大 {count} 枚まで追加できます",
+  "feedback.submit.screenshotReadFailed":
+    "スクリーンショット {filename} を読み込めませんでした。もう一度追加してください。",
   "feedback.featureRequest.title": "機能をリクエスト",
   "feedback.featureRequest.descriptionLabel": "リクエストの内容",
   "feedback.featureRequest.descriptionPlaceholder":
@@ -8316,6 +8471,8 @@ const jaJP: Record<string, string> = {
   "automations.runNowQueued": "トリガーしました。まもなく開始します",
   "automations.runNowAlreadyRunning": "すでに実行中です",
   "automations.runNowFailed": "実行をトリガーできませんでした",
+  "automations.runNowHostMismatch":
+    "このタスクは別のデバイスに属しているため、ここでは実行できません",
   "automations.error.create": "タスクを作成できませんでした。もう一度お試しください。",
   "automations.error.createLimit":
     "スケジュールタスクは、一時停止、完了、失敗したものを含めて最大 {limit} 件まで保持できます。新しく作成する前に 1 件削除してください。",
@@ -8785,6 +8942,8 @@ const jaJP: Record<string, string> = {
   "remoteSync.dependency.missingSkills": "リモートにないスキル: {names}",
   "remoteSync.dependency.nameSeparator": "、",
   "remoteSync.dependency.groupSeparator": "；",
+  "remoteSync.subagents.builtInModelFollowMain": "組み込み · メインモデルに従う",
+  "remoteSync.subagents.targetModelFollowMain": "リモート: メインモデルに従う",
   "remoteSync.subagents.builtInModel": "組み込み · モデル {model}",
   "remoteSync.subagents.builtInModelWithReasoning":
     "組み込み · モデル {model} · 推論の強度 {level}",
@@ -8820,6 +8979,12 @@ const jaJP: Record<string, string> = {
   "remoteSync.providers.error.sessionUnavailable": "リモート接続は利用できなくなりました",
   "remoteSync.providers.error.hostExecutionFailed": "このデバイスで同期を実行できませんでした",
   "remoteSync.providers.error.unknown": "不明なエラー",
+  "conversationShare.warning.summary":
+    "共有しました。{count} 個のファイルはスキップされ、リンクには含まれていません。",
+  "conversationShare.partial.preflightSkipped":
+    "{count} 個のファイルは共有に含まれません。続行するとスキップされます。",
+  "chat.selections.limit.count": "注釈は最大 8 件まで追加できます。",
+  "feedback.submit.notReported": "未報告",
 };
 
 export default jaJP;

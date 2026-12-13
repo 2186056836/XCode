@@ -10,8 +10,8 @@ function busyError(): Error {
   return error;
 }
 
-function state(count: number): unknown {
-  return { streamRecoveryRetryCount: count };
+function state(count: number, modelStepCount = 0): unknown {
+  return { streamRecoveryRetryCount: count, modelStepCount };
 }
 
 const START_PLAN_PROVIDER = "account:zai-start-plan";
@@ -84,6 +84,17 @@ describe("getStartPlanBusyAdmissionRetryDelayMs", () => {
         turnNumber: 0,
       }),
     ).toBeUndefined();
+  });
+
+  it("首轮已跑过模型步骤（工具已执行）时按后续轮次重试", () => {
+    expect(
+      getStartPlanBusyAdmissionRetryDelayMs({
+        error: busyError(),
+        providerId: START_PLAN_PROVIDER,
+        state: state(0, 1) as never,
+        turnNumber: 0,
+      }),
+    ).toBe(1_000);
   });
 });
 

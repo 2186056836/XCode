@@ -25,6 +25,7 @@ import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -172,6 +173,11 @@ import {
   composerScopeKey,
 } from "@/v4/composer/composerDraftStore.js";
 import { resolveProviderLabel } from "@/lib/registryProviderView.js";
+import {
+  publishFeedbackSessionModel,
+  resolveSessionConfigModelId,
+  toFeedbackModelRef,
+} from "@/feedback/feedbackSubmitModelContext.js";
 import { resolveEntitledAccountProviderAccess } from "@/lib/accountProviderAccess.js";
 import { getProviderSettingsSnapshot } from "@/lib/providerSettingsSnapshot.js";
 import {
@@ -179,6 +185,7 @@ import {
   resolveInheritedPersonaFallback,
   useDraftConfigControl,
 } from "@/v4/composer/useDraftConfigControl.js";
+import { resolveDraftModelMigrationNoticeText } from "@/v4/composer/draftModelMigration.js";
 import type { ModelSelectionSource } from "@/v4/composer/V4ComposerToolbar.js";
 import { formatModelChangeLabel } from "@/v4/composer/modelTriggerDisplay.js";
 import { resolveAppFollowupMode } from "@/v4/composer/followupModeSettings.js";
@@ -232,7 +239,7 @@ import { projectPendingGuideQueue } from "@/v4/pendingGuideProjection.js";
 import { ConversationQuotaBanner } from "@/v4/ConversationQuotaBanner.js";
 import { PendingCommandRecoveryBanner } from "@/v4/PendingCommandRecoveryBanner.js";
 import { AgentRuntimeExitBanner, useAgentRuntimeExitNotice } from "@/v4/AgentRuntimeExitBanner.js";
-import { ConversationStatusPanel } from "@/v4/ConversationStatusPanel.js";
+import { ComposerStatusRow, ConversationStatusPanel } from "@/v4/ConversationStatusPanel.js";
 import { SessionSubscriptionErrorPanel } from "@/v4/SessionSubscriptionErrorPanel.js";
 import { ConversationTimeline } from "@/v4/ConversationTimeline.js";
 import type { ConversationLatestTurnSummary } from "@/v4/conversationTimelineLiveTail.js";
@@ -251,7 +258,7 @@ import {
   dedupeConversationShareIssues,
   aggregateConversationShareBlockingIssues,
   getMissingConversationSharePreflightTurnIds,
-} from "@/v4/conversationSharePreflightCache.js";
+} from "@/conversation-share-interaction/conversationSharePreflightCache.js";
 import { createConversationSharePreflightResponseHandlers } from "@/conversation-share-interaction/conversationSharePreflightResponse.js";
 import { scheduleConversationSharePreflightRequest } from "@/conversation-share-interaction/conversationSharePreflightRequest.js";
 import { ConversationBottomDockTransition } from "@/v4/ConversationBottomDockTransition.js";
@@ -262,14 +269,6 @@ import {
 import { resolveConversationSelectionTooltipEnabled } from "@/v4/conversationShareModePolicy.js";
 import { buildConversationTurnRenderUnits } from "@/v4/conversationTurnRenderUnits.js";
 import { SessionPluginReferenceIconBoundary } from "@/v4/SessionPluginReferenceIconProvider.js";
-import {
-  resolveConversationStatusPanelVariant,
-  shouldUseConversationStatusPanelInlineLayout,
-} from "@/v4/conversationLayout.js";
-import {
-  buildConversationStatusPanelModel,
-  resolveSoleRunningWorkflowRunTarget,
-} from "@/v4/conversationStatusPanelModel.js";
 import type { ConversationStatusPanelWorkflowRunTarget } from "@/v4/conversationStatusPanelModel.js";
 import {
   buildWorkflowRunByRunId,
@@ -287,6 +286,7 @@ import {
   workflowRunDirectoryRefreshKey,
 } from "@/v4/workflowRunDirectoryModel.js";
 import {
+  formatConversationSubscriptionError,
   getConversationRowsPartition,
   hasOlderRows,
   requiresAcceptedInputProjection,
@@ -318,7 +318,6 @@ import { recordV4CommandAck } from "@/v4/commandAckObservability.js";
 import { pendingCommandRegistry } from "@/v4/pendingCommandRegistry.js";
 import type {
   ChatSearchResultHighlightRequest,
-  ChatViewSummaryPanelVariant,
   ConversationFindMatchState,
 } from "@/v4/legacyChatViewTypes.js";
 import type { SessionLease } from "@/v4/sessionDataLayer.js";
@@ -328,12 +327,17 @@ import {
   useScopedConversationTelemetrySupervisor,
 } from "@/v4/telemetry/ConversationTelemetryAttachment.js";
 import type { ConversationPromptTelemetrySeed } from "@/v4/telemetry/conversationTelemetrySupervisor.js";
-import { resolveSendAckSettlement } from "@/v4/telemetry/conversationTelemetrySupervisor.js";
+import {
+  buildConversationRewindTelemetryEvent,
+  resolveConversationRewindTarget,
+  resolveSendAckSettlement,
+} from "@/v4/telemetry/conversationTelemetrySupervisor.js";
+import { reportAppTelemetryEvent } from "@/lib/appTelemetry.js";
 import { useSessionSubscriptionErrorTelemetry } from "@/v4/telemetry/useSessionSubscriptionErrorTelemetry.js";
 import { useSessionOpenArmsTelemetry } from "@/v4/telemetry/useSessionOpenArmsTelemetry.js";
 import {
   parseV4VisibleSlashCommand,
-  parseSelectionSideSlashCommand,
+  resolveConversationSubmission,
   type V4VisibleSlashCommand,
 } from "@/v4/slashCommands.js";
 import { useSlashCommands } from "@/hooks/useSlashCommands.js";
@@ -364,9 +368,11 @@ import type {
   OpenWorkflowRunDirectorySideTabRequest,
   OpenScopedWorkflowActorSessionSideTabRequest,
   OpenScopedWorkflowArtifactSideTabRequest,
+  OpenScopedAttachmentPreviewSideTabRequest,
   OpenScopedWorkflowRunSideTabRequest,
   OpenWorkflowActorSessionSideTabRequest,
   OpenWorkflowArtifactSideTabRequest,
+  OpenAttachmentPreviewSideTabRequest,
   OpenScopedWorkflowRunDirectorySideTabRequest,
   OpenScopedWorkflowWorkspaceSideTabRequest,
   OpenWorkflowWorkspaceSideTabRequest,
@@ -442,6 +448,12 @@ export interface SessionPaneProps {
   /** 右侧面板关闭时，主区 focused pane 可接收对话外的 Esc。 */
   allowEscapeStopOutsidePane?: boolean;
   /**
+   * 主区会话窗格：没有指明会话的反馈单取它的模型（见 feedbackSubmitModelContext.ts）。
+   * 子智能体、划词副屏等侧栏观察视图不传：它们的模型只在反馈指明了该会话时才被读取，
+   * 否则从帮助菜单提交的反馈会带上子会话的模型而不是用户所在主会话的。
+   */
+  feedbackModelSource?: boolean;
+  /**
    * pane 是否真实可见。分屏的非 focused pane 仍传 true；forceMount 的隐藏侧栏 tab 传 false。
    * 只影响 foreground UI telemetry，不影响 live subscription 或后台 /event/report。
    */
@@ -463,8 +475,6 @@ export interface SessionPaneProps {
   gitWorktreeReviewSourceId?: GitChangeSourceId | null;
   gitWorktreeChangeSummary?: { added: number; removed: number } | null;
   activeTaskChangeSummary?: ZCodeTaskChangeSummary | null;
-  summaryPanelVariantOverride?: ChatViewSummaryPanelVariant | null;
-  onSummaryPanelVariantOverrideChange?: (variant: ChatViewSummaryPanelVariant | null) => void;
   onRefreshGit?: () => void;
   onOpenGitReview?: (sourceId?: GitChangeSourceId) => void;
   onOpenBrowserUrl?: (url: string) => void;
@@ -481,6 +491,8 @@ export interface SessionPaneProps {
   onOpenWorkflowRun?: (request: OpenScopedWorkflowRunSideTabRequest) => void;
   /** 通知行的产物 chip → 全尺寸查看 tab。 */
   onOpenWorkflowArtifact?: (request: OpenScopedWorkflowArtifactSideTabRequest) => void;
+  /** 附件预览 tab；只在有右侧面板的布局下发（docs/ui/chat-file-attachments.md）。 */
+  onOpenAttachmentPreview?: (request: OpenScopedAttachmentPreviewSideTabRequest) => void;
   onOpenWorkflowRunDirectory?: (request: OpenScopedWorkflowRunDirectorySideTabRequest) => void;
   /** 工具卡上的子代理药丸 → transcript tab；与详情页子代理行同一个宿主处理器。 */
   onOpenWorkflowActorSession?: (request: OpenScopedWorkflowActorSessionSideTabRequest) => void;
@@ -684,20 +696,13 @@ export function SessionPane({
   onSelectionSideChatUnavailable,
   focused = true,
   allowEscapeStopOutsidePane = false,
+  feedbackModelSource = false,
   telemetryVisible = true,
   onClosePane,
   workspaceBadge,
   draftComposerHeader,
   onDropTargetControllerChange,
-  gitSummary,
-  gitDirtyFileCount,
-  gitWorktreeReviewSourceId,
-  gitWorktreeChangeSummary,
-  activeTaskChangeSummary,
-  summaryPanelVariantOverride,
-  onSummaryPanelVariantOverrideChange,
   onRefreshGit,
-  onOpenGitReview,
   onOpenBrowserUrl,
   onOpenAutomationsMain,
   onOpenCodeViewer,
@@ -711,6 +716,7 @@ export function SessionPane({
   onOpenPlanDetail,
   onOpenWorkflowRun,
   onOpenWorkflowArtifact,
+  onOpenAttachmentPreview,
   onOpenWorkflowRunDirectory,
   onOpenWorkflowActorSession,
   onOpenWorkflowWorkspace,
@@ -745,7 +751,7 @@ export function SessionPane({
     zcodeSessionService,
     zcodeTaskService,
   } = useServices();
-  const { intl, locale } = useZCodeIntl();
+  const { intl, locale, localeResolved } = useZCodeIntl();
   const slashCommands = useSlashCommands(workspacePath, workspaceIdentity);
   const baseWorkspaceServices = useBaseWorkspaceServices();
   const composerClientNamespace = useComposerClientNamespace();
@@ -761,7 +767,12 @@ export function SessionPane({
     cwd: sessionCwd,
     worktreeRoot: sessionWorktreeRoot,
     worktreeAvailable,
-  } = useTaskWorktreePlacement({ workspacePath, workspaceIdentity, remoteSessionId, sessionId });
+  } = useTaskWorktreePlacement({
+    workspacePath,
+    workspaceIdentity,
+    remoteSessionId,
+    sessionId,
+  });
   const readOnly = workspaceReadOnly || !worktreeAvailable;
   const readOnlyReason =
     workspaceReadOnlyReason ??
@@ -818,6 +829,29 @@ export function SessionPane({
   const [lease, setLease] = useSessionPaneLease(sessionId, layer);
   const state = useConversationProjection(lease);
   const snapshot = state.snapshot;
+  useEffect(() => {
+    if (!lease || lease.sessionId !== sessionId || readOnly || selectionSideChat || !onRefreshGit)
+      return;
+    let previous = lease.store.getState();
+    // 文件监听有 60 秒防抖，整轮成功必须立即刷新；直接订阅权威投影，避免 React
+    // 合批漏掉 running 边沿。挂载历史、断连及日志换代只重置基线，不冒充新完成。
+    return lease.store.subscribe(() => {
+      const next = lease.store.getState();
+      const completed =
+        previous.status === "live" &&
+        next.status === "live" &&
+        previous.snapshot?.sessionId === sessionId &&
+        next.snapshot?.sessionId === sessionId &&
+        previous.snapshot?.logEpoch === next.snapshot?.logEpoch &&
+        previous.snapshot?.control.phase === "running" &&
+        next.snapshot?.control.phase === "completedSuccess";
+      previous = next;
+      if (completed) {
+        logger.debug("[v4-pane] 整轮成功完成，刷新 Git", { sessionId, workspacePath });
+        onRefreshGit();
+      }
+    });
+  }, [lease, onRefreshGit, readOnly, selectionSideChat, sessionId, workspacePath]);
   // 「冻结历史 + 尾轮」分区（spec：docs/ui/chat-virtual-scroll.md「每帧派生成本」）：
   // 下面随 snapshot 每帧执行的行扫描都按 history 引用缓存历史段，只扫尾轮。
   const rowsPartition = snapshot ? getConversationRowsPartition(snapshot.rows.window) : null;
@@ -1245,11 +1279,6 @@ export function SessionPane({
   );
   const [dismissedErrorKeys, setDismissedErrorKeys] = useState<readonly string[]>([]);
   const [sendSubmissionError, setSendSubmissionError] = useState<ZCodeUiError | null>(null);
-  const [paneLocalSummaryPanelVariantOverride, setPaneLocalSummaryPanelVariantOverride] =
-    useState<ChatViewSummaryPanelVariant | null>(null);
-  const [terminalSectionOpen, setTerminalSectionOpen] = useState(false);
-  const [agentSectionOpen, setAgentSectionOpen] = useState(false);
-  const [workflowSectionOpen, setWorkflowSectionOpen] = useState(false);
   const [dropTargetController, handleDropTargetControllerChange] = useConversationDropTarget(
     onDropTargetControllerChange,
   );
@@ -1371,28 +1400,12 @@ export function SessionPane({
   const composerDraftStateRef = useRef({ hasContent: false, busy: false });
   // composer 编辑态下用于判断「是否已改动」：只在切换编辑目标时读取。
   const composerTextRef = useRef("");
-  const composerEditWorkspaceModeRef = useRef<"preserve" | "rewind">("preserve");
   const [composerEditSubmitRequest, setComposerEditSubmitRequest] = useState(0);
   const timelineScrollToBottomRef = useRef<(() => void) | null>(null);
   const timelineScrollToQueryRef = useRef<
     ((target: { unitIndex: number; rowId: number }) => void) | null
   >(null);
   const conversationLayoutContainerRef = useRef<HTMLDivElement>(null);
-  const hasExternalSummaryPanelVariantControl = Boolean(onSummaryPanelVariantOverrideChange);
-  const effectiveSummaryPanelVariantOverride = hasExternalSummaryPanelVariantControl
-    ? (summaryPanelVariantOverride ?? null)
-    : paneLocalSummaryPanelVariantOverride;
-  const handleSummaryPanelVariantChange = useCallback(
-    (variant: ChatViewSummaryPanelVariant | null) => {
-      if (onSummaryPanelVariantOverrideChange) {
-        onSummaryPanelVariantOverrideChange(variant);
-        return;
-      }
-      setPaneLocalSummaryPanelVariantOverride(variant);
-    },
-    [onSummaryPanelVariantOverrideChange],
-  );
-
   const workspaceKey = workspaceIdentity?.trim() || workspacePath;
   // pane 每次重新绑定 Task / 工作区时递增代次：A → B → A 后 sessionId 相同但代次不同。
   // 与 sessionIdRef 一样在渲染期同步，供跨 await 的发送回调读取最新绑定。
@@ -2046,6 +2059,9 @@ export function SessionPane({
     updateComposerContent,
     persistComposerContent,
     keepEditConfigOnExit,
+    modelMigrationNotice,
+    markModelMigrationNoticeShown,
+    dismissModelMigrationNotice,
   } = useDraftConfigControl({
     workspacePath,
     workspaceIdentity,
@@ -2056,6 +2072,25 @@ export function SessionPane({
     modelSelectionService,
     editScopeId: composerEditScopeId ?? null,
   });
+  // 服务端规则迁移草稿模型后的气泡：文案只来自服务端，按本设备界面语言取；
+  // 取不到时不弹气泡，也不记录“已提示”。文案原样显示，不做占位符格式化。
+  // 语言设置读完之前 locale 只是占位值，不能据此显示并记下“已提示”。
+  const modelGuideMessage =
+    modelMigrationNotice && localeResolved
+      ? resolveDraftModelMigrationNoticeText(modelMigrationNotice, locale)
+      : null;
+  const modelGuide = useMemo(
+    () =>
+      modelGuideMessage
+        ? {
+            message: modelGuideMessage,
+            dismissLabel: intl.formatMessage({ id: "common.close" }),
+            onShown: markModelMigrationNoticeShown,
+            onDismiss: dismissModelMigrationNotice,
+          }
+        : null,
+    [dismissModelMigrationNotice, intl, markModelMigrationNoticeShown, modelGuideMessage],
+  );
   useEffect(() => {
     if (
       !sessionId ||
@@ -2150,6 +2185,64 @@ export function SessionPane({
   const modelSelectionDisplayView =
     modelSelectionView ??
     (modelSelectionRead.state.status === "loading" ? modelSelectionRead.state.catalog : null);
+  // 反馈单的「当前模型」来源。Bug 根因见 feedbackSubmitModelContext.ts：模型选择已不在
+  // workspace configOptions 里，只有会话窗格知道会话生效配置（快照 config）和输入框选择。
+  const feedbackModelPaneKey = useId();
+  const feedbackSessionConfig =
+    sessionId !== null && snapshot?.sessionId === sessionId ? snapshot.config : null;
+  const feedbackSessionProviderId = feedbackSessionConfig?.provider ?? "";
+  const feedbackSessionModelId = feedbackSessionConfig
+    ? resolveSessionConfigModelId(feedbackSessionConfig)
+    : "";
+  const feedbackSessionThought = feedbackSessionConfig?.thought ?? "";
+  const feedbackComposerProviderId = draftConfig.modelSelection?.providerId ?? "";
+  const feedbackComposerModelId = draftConfig.modelSelection?.modelId ?? "";
+  const feedbackComposerThought = draftConfig.modelSelection?.options?.reasoningLevel ?? "";
+  const feedbackProviderCatalog = modelSelectionDisplayView ?? null;
+  const feedbackSessionProviderName = resolveProviderLabel(
+    feedbackSessionProviderId,
+    feedbackProviderCatalog,
+  );
+  const feedbackComposerProviderName = resolveProviderLabel(
+    feedbackComposerProviderId,
+    feedbackProviderCatalog,
+  );
+  useEffect(() => {
+    publishFeedbackSessionModel(feedbackModelPaneKey, {
+      sessionId,
+      primary: feedbackModelSource,
+      focused,
+      sessionModel: toFeedbackModelRef({
+        providerId: feedbackSessionProviderId,
+        modelId: feedbackSessionModelId,
+        reasoningLevel: feedbackSessionThought,
+        providerName: feedbackSessionProviderName,
+      }),
+      composerModel: toFeedbackModelRef({
+        providerId: feedbackComposerProviderId,
+        modelId: feedbackComposerModelId,
+        reasoningLevel: feedbackComposerThought,
+        providerName: feedbackComposerProviderName,
+      }),
+    });
+  }, [
+    feedbackComposerModelId,
+    feedbackComposerProviderId,
+    feedbackComposerProviderName,
+    feedbackComposerThought,
+    feedbackModelPaneKey,
+    feedbackModelSource,
+    feedbackSessionModelId,
+    feedbackSessionProviderId,
+    feedbackSessionProviderName,
+    feedbackSessionThought,
+    focused,
+    sessionId,
+  ]);
+  useEffect(
+    () => () => publishFeedbackSessionModel(feedbackModelPaneKey, null),
+    [feedbackModelPaneKey],
+  );
   const draftModelSelectionRevisionRef = useRef<number | null>(null);
   useEffect(() => {
     if (sessionId !== null) {
@@ -2210,6 +2303,7 @@ export function SessionPane({
   const projectDirectory = useOptionalProjectDirectoryActions();
   const commitCreatedTask = projectDirectory?.commitCreatedTask;
   const refreshTaskGroups = projectDirectory?.refreshTaskGroups;
+  const revealTask = projectDirectory?.revealTask;
   const draftNavigation = useMemo(
     () => ({ controller: new AbortController() }),
     [workspaceKey, sessionId],
@@ -2249,6 +2343,8 @@ export function SessionPane({
       taskGroupId?: string | null,
     ) => {
       if (messageId) reportDraftCreated(createdSessionId, createSource ?? "session", messageId);
+      let cancelGroupReveal: (() => void) | undefined;
+      let groupPlacementFailed = false;
       const commit = () => {
         // 旧首发接纳不能抢回已经切走的页面；导航与草稿交接共用 owner 的代际判断。
         if (!promoteComposerDraft(createdSessionId)) return;
@@ -2258,6 +2354,12 @@ export function SessionPane({
         // 再次显式打开同一 Session 时标记会清除，恢复正常的已有 Session 打开测量。
         newlyCreatedSessionIdRef.current = createdSessionId;
         onSessionCreated?.(createdSessionId, "draft-promotion");
+        cancelGroupReveal = revealTask?.(
+          { taskId: createdSessionId, workspacePath, workspaceIdentity },
+          taskGroupId,
+        );
+        // 没有目录提交屏障的入口也可能先同步组织失败，再提升草稿。
+        if (groupPlacementFailed) cancelGroupReveal?.();
       };
       const organize =
         taskGroupId !== undefined
@@ -2283,6 +2385,8 @@ export function SessionPane({
                   // 分组结构是独立投影；重读迟滞不能延长已接受首发或组织写入的完成时间。
                   void refreshTaskGroups?.();
                 } catch (cause) {
+                  groupPlacementFailed = true;
+                  cancelGroupReveal?.();
                   // 会话已创建；组织失败不能向发送层抛错，否则会诱导用户再发一次。
                   // 重试闭包只持有这次创建的地址和 placement，绝不调用 createSession。
                   logger.error("[task-groups] 新任务归属提交失败", cause);
@@ -2313,6 +2417,7 @@ export function SessionPane({
       commitCreatedTask,
       baseWorkspaceServices.taskGroupService,
       refreshTaskGroups,
+      revealTask,
       intl,
       draftNavigation,
       reportDraftCreated,
@@ -2564,12 +2669,17 @@ export function SessionPane({
         pendingCommandRegistry.applyAck(envelope, ack);
         const editBlocked =
           ack.result?.type === "editUserQuery" && ack.result.disposition === "blocked";
+        const editControlAccepted =
+          type === "editUserQuery" &&
+          (ack.result?.type === "createSelectionSideSession" ||
+            (ack.result?.type === "editUserQuery" && ack.result.replacementKind === "resumeGoal"));
         if (ack.status === "accepted") {
           acceptSelection?.();
         }
         if (
           commandLease &&
           !editBlocked &&
+          !editControlAccepted &&
           requiresAcceptedInputProjection(type) &&
           (ack.status === "accepted" || ack.status === "duplicate")
         ) {
@@ -2578,7 +2688,8 @@ export function SessionPane({
           // watchdog 只重订阅，不伪造消息、不恢复旧分支，也不重放命令。
           commandLease.store.expectAcceptedInputProjection(envelope.commandId);
         }
-        if (ack.status === "accepted" && telemetrySeed) {
+        // 文件冲突的编辑没有发出新一轮：不建 seed，否则会报出没有 completion 的 send_btn。
+        if (ack.status === "accepted" && telemetrySeed && !editBlocked) {
           const acceptedSessionId =
             ack.result?.type === "createSelectionSideSession"
               ? ack.result.sessionId
@@ -2647,7 +2758,9 @@ export function SessionPane({
         // rejected/stale/failed 时若不 settle，optimistic overlay 会永久残留。
         if (
           commandLease &&
-          (editBlocked || (ack.status !== "accepted" && ack.status !== "duplicate"))
+          (editBlocked ||
+            editControlAccepted ||
+            (ack.status !== "accepted" && ack.status !== "duplicate"))
         ) {
           commandLease.store.settleCommand(envelope.commandId);
         }
@@ -2696,6 +2809,7 @@ export function SessionPane({
         options.cachePolicy === "in-flight"
           ? current.revision
           : (options.fileChangesState ?? "unknown"),
+        options.fileChangesVersion,
         target.rowId,
         target.entityId,
       ]);
@@ -2775,20 +2889,41 @@ export function SessionPane({
   );
 
   const handleApplyFileRewind = useCallback(
-    (target: ConversationRowTarget) => {
+    async (target: ConversationRowTarget) => {
       const current = snapshotRef.current;
       if (!sessionId || !current) {
         throw new Error("Cannot apply file rewind without an active session revision");
       }
-      return dispatchCommand(
+      const rewindTarget = resolveConversationRewindTarget(current.rows.window, target.rowId);
+      let commandId: string | null = null;
+      const ack = await dispatchCommand(
         "applyFileRewind",
         { target },
         sessionId,
         current.revision,
         current.logEpoch,
+        undefined,
+        undefined,
+        (envelope) => {
+          commandId = envelope.commandId;
+        },
       );
+      if (platform && commandId) {
+        void reportAppTelemetryEvent(
+          platform,
+          buildConversationRewindTelemetryEvent({
+            action: "file_only",
+            sessionId,
+            commandId,
+            target: rewindTarget,
+            ack,
+          }),
+          "SessionPane",
+        );
+      }
+      return ack;
     },
-    [dispatchCommand, sessionId],
+    [dispatchCommand, platform, sessionId],
   );
 
   const handleOpenSubagentSession = useCallback(
@@ -2883,6 +3018,18 @@ export function SessionPane({
     },
     [onOpenWorkflowArtifact, remoteSessionId, workspaceIdentity, workspacePath],
   );
+  // 附件预览同理：消息行与输入框只发打开意图，scope 由这里补齐（docs/ui/chat-file-attachments.md）。
+  const handleOpenAttachmentPreview = useCallback(
+    (request: OpenAttachmentPreviewSideTabRequest) => {
+      onOpenAttachmentPreview?.({
+        ...request,
+        workspacePath,
+        ...(workspaceIdentity ? { workspaceIdentity } : {}),
+        ...(remoteSessionId ? { remoteSessionId } : {}),
+      });
+    },
+    [onOpenAttachmentPreview, remoteSessionId, workspaceIdentity, workspacePath],
+  );
   // 工具卡 → workflow run 的关联表。权威来源是 workflowRuns 投影里每条 run 的 toolCallId
   // （schema 注释就写着它是「工具卡 → 详情页的关联键」）；工具行自己的 output 在 v4 下
   // 只剩 formatCreateWorkflowModelContent 挑出的那句散文，结构化字段拿不到。
@@ -2908,7 +3055,7 @@ export function SessionPane({
     refreshKey: workflowRunDirectoryRefreshKey(snapshot?.workflowRuns?.runs),
   });
   const endedWorkflowRunCount = useMemo(
-    () => countEndedWorkflowRuns(workflowRunJournalSummaries),
+    () => countEndedWorkflowRuns(workflowRunJournalSummaries ?? null),
     [workflowRunJournalSummaries],
   );
   const workflowRunByToolCallId = useMemo(
@@ -3193,6 +3340,7 @@ export function SessionPane({
       : [];
     const planAction: AppSlashCommand = {
       value: "plan",
+      label: intl.formatMessage({ id: "chat.slash.app.plan.label" }),
       description: intl.formatMessage({ id: "chat.slash.app.plan.description" }),
       keywords: ["plan", "计划", "计划模式"],
       run: () => handleDraftSwitchMode("plan"),
@@ -3413,6 +3561,8 @@ export function SessionPane({
         runtimeReady && onOpenWorkflowWorkspace ? handleOpenWorkflowWorkspace : undefined,
       onOpenWorkflowArtifact:
         runtimeReady && onOpenWorkflowArtifact ? handleOpenWorkflowArtifact : undefined,
+      onOpenAttachmentPreview:
+        runtimeReady && onOpenAttachmentPreview ? handleOpenAttachmentPreview : undefined,
       onCancelBackgroundWork: readOnly || !runtimeReady ? undefined : handleCancelBackgroundWork,
       // Resume 进入会话上下文的唯一供给点；灰度与只读两道门都在 resolveWorkflowResumeHandler 里，
       // 断在这里等于工具卡页脚与摘要卡的按钮一起消失。
@@ -3491,6 +3641,8 @@ export function SessionPane({
       handleOpenWorkflowWorkspace,
       onOpenWorkflowArtifact,
       handleOpenWorkflowArtifact,
+      onOpenAttachmentPreview,
+      handleOpenAttachmentPreview,
       readOnly,
       runtimeReady,
       handleCancelBackgroundWork,
@@ -4117,25 +4269,37 @@ export function SessionPane({
       const readyAttachments = options?.attachments ?? [];
       const sharedContextRefs = options?.sharedContextRefs;
       const contextAttachmentCount = options?.contextAttachmentCount ?? 0;
-      const slashCommand = parseV4VisibleSlashCommand(text, readyAttachments, {
+      const inputIntent = resolveConversationSubmission(text, readyAttachments, {
         contextAttachmentCount,
+        enabledCommandNames:
+          sessionId &&
+          appSlashCommands?.some((command) => command.value === "side" || command.value === "btw")
+            ? availableSelectionSideSlashCommandNames
+            : [],
       });
+      if (inputIntent.kind === "emptyGoal" || inputIntent.kind === "unsupportedGoal") {
+        toast(
+          intl.formatMessage({
+            id:
+              inputIntent.kind === "emptyGoal"
+                ? "chat.goal.emptyObjective"
+                : "chat.goal.unsupportedCommand",
+          }),
+        );
+        return "blocked" as const;
+      }
+      const slashCommand =
+        inputIntent.kind === "sendText" || inputIntent.kind === "createSelectionSideSession"
+          ? null
+          : inputIntent;
 
       if (!draftProjectReady || !(await ensureDraftModelReadyForSend())) {
         return "blocked" as const;
       }
 
-      const selectionSideSlashCommand =
-        sessionId &&
-        appSlashCommands?.some((command) => command.value === "side" || command.value === "btw")
-          ? parseSelectionSideSlashCommand(text, readyAttachments, {
-              contextAttachmentCount,
-              enabledCommandNames: availableSelectionSideSlashCommandNames,
-            })
-          : null;
-      if (sessionId && selectionSideSlashCommand) {
+      if (sessionId && inputIntent.kind === "createSelectionSideSession") {
         const created = await handleOpenSelectionSideConversationWithPrompt(
-          selectionSideSlashCommand.text,
+          inputIntent.text,
           options?.telemetrySeed,
         );
         return created ? ("sent" as const) : ("blocked" as const);
@@ -4143,10 +4307,7 @@ export function SessionPane({
       if (
         submission?.planEnabled &&
         slashCommand !== null &&
-        (slashCommand.kind === "sendGoalCommand" ||
-          slashCommand.kind === "resumeGoal" ||
-          slashCommand.kind === "emptyGoal" ||
-          slashCommand.kind === "unsupportedGoal")
+        (slashCommand.kind === "sendGoalCommand" || slashCommand.kind === "resumeGoal")
       ) {
         // Plan 模式不能创建、更新或恢复 goal。必须在 draft promotion / command dispatch
         // 之前拒绝，否则即使 CLI 后续拒绝，composer 也会误以为发送成功并清空用户输入。
@@ -4210,6 +4371,8 @@ export function SessionPane({
         });
         const started = await service.startNewTask({
           workspacePath,
+          // 远程项目由 router 按 identity 转发到项目所在设备（docs/git/worktree.md §8.4）。
+          ...(workspaceIdentity?.trim() ? { workspaceIdentity } : {}),
           projectId,
           ref: draftWorktree.ref,
           envelope,
@@ -4248,28 +4411,9 @@ export function SessionPane({
         }
       }
       const draftSlashCommand =
-        slashCommand?.kind === "sendGoalCommand" ||
-        slashCommand?.kind === "resumeGoal" ||
-        slashCommand?.kind === "emptyGoal" ||
-        slashCommand?.kind === "unsupportedGoal"
+        slashCommand?.kind === "sendGoalCommand" || slashCommand?.kind === "resumeGoal"
           ? slashCommand
           : null;
-      if (!sessionId && draftSlashCommand) {
-        if (
-          draftSlashCommand.kind === "emptyGoal" ||
-          draftSlashCommand.kind === "unsupportedGoal"
-        ) {
-          await dispatchSlashCommand(
-            draftSlashCommand,
-            prewarmBindingRef.current?.sessionId ?? "__draft__",
-            undefined,
-            heldQueueDisposition,
-            expectedHeldQueueItemIds,
-            submission,
-          );
-          return;
-        }
-      }
       // Bug 根因：首发曾把 binding=null 当成无预热，绕过 owner 再建一个会话。
       // 文本、附件/context 和 goal 都等待同一创建任务，创建失败或换代直接保留草稿。
       const draftBinding = sessionId === null ? await waitForDraftSession() : null;
@@ -4308,6 +4452,14 @@ export function SessionPane({
         prepareHighspeedTurn,
         submission.modelSelection,
       );
+      // 立即发送由 CLI 原子 stop + start：运行中时会打断当前轮（空闲时没有 active 轮，不记）。
+      const revokeSendNowIntent =
+        options?.requestedDelivery === "startNow"
+          ? conversationTelemetry?.noteInterruptIntent({
+              sessionId: targetSessionId,
+              source: "send_now",
+            })
+          : undefined;
       const ack = await dispatchSubmissionCommand(
         "sendText",
         {
@@ -4345,6 +4497,8 @@ export function SessionPane({
         // Recent 记录加速前的 Composer 原始选择，不用被覆盖的 payload Selection。
         submission,
       );
+      // 未被接受的立即发送没有打断这一轮，撤销意图；transport error 不能证明 CLI 没执行，保留。
+      if (ack.status !== "accepted" && ack.status !== "duplicate") revokeSendNowIntent?.();
       if (ack.reasonCode === "guard.heldQueueConfirmationStale") {
         return "confirmationRequired" as const;
       }
@@ -4380,6 +4534,7 @@ export function SessionPane({
       }
     },
     [
+      conversationTelemetry,
       dispatchCommand,
       recommendStartPlan,
       baseWorkspaceServices,
@@ -4528,18 +4683,30 @@ export function SessionPane({
         sessionId,
         current.revision,
         current.logEpoch,
-      ).then((ack) => {
-        if (ack.status !== "accepted" && ack.status !== "duplicate") {
-          logger.warn(`[v4-pane] fork 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
-          return;
-        }
-        if (ack.result?.type === "forkAssistant") {
-          // 原地切到 child session（与新建会话同一选择路径）。
-          onSessionCreated?.(ack.result.sessionId);
-        }
-      });
+      ).then(
+        (ack) => {
+          if (ack.status !== "accepted" && ack.status !== "duplicate") {
+            // 失败 ACK 也是正常 RPC 返回；只写开发日志会让生产端看起来点击无反应。
+            logger.lifecycle.warn("[v4-pane] fork 被拒绝", {
+              sessionId,
+              status: ack.status,
+              reasonCode: ack.reasonCode,
+            });
+            toast(intl.formatMessage({ id: "chat.message.fork.failed" }));
+            return;
+          }
+          if (ack.result?.type === "forkAssistant") {
+            // 原地切到 child session（与新建会话同一选择路径）。
+            onSessionCreated?.(ack.result.sessionId);
+          }
+        },
+        (error: unknown) => {
+          logger.lifecycle.warn("[v4-pane] fork 请求失败", { sessionId, error });
+          toast(intl.formatMessage({ id: "chat.message.fork.failed" }));
+        },
+      );
     },
-    [dispatchCommand, onSessionCreated, sessionId],
+    [dispatchCommand, intl, onSessionCreated, sessionId],
   );
   const handleForkToWorktree = useCallback(
     (target: ConversationRowTarget) => {
@@ -4554,20 +4721,27 @@ export function SessionPane({
         baseRevision: current.revision,
         ...(current.logEpoch ? { baseLogEpoch: current.logEpoch } : {}),
       });
-      void service.forkToWorktree({ workspacePath, envelope }).then(
-        (result) => {
-          if (!result.ok) {
-            toast(formatManagedWorktreeError(intl, result.error.code));
-            return;
-          }
-          // 主区切到创建记录；子任务启动后由 Shell 的 settlement 处理打开（§3.6）。
-          viewWorktreeCreation(workspacePath, result.creationId, workspaceIdentity);
-        },
-        (error: unknown) => {
-          logger.warn("[v4-pane] fork 到 worktree 失败", { error });
-          toast(formatManagedWorktreeError(intl, error));
-        },
-      );
+      void service
+        .forkToWorktree({
+          workspacePath,
+          // 远程项目由 router 按 identity 转发到项目所在设备（docs/git/worktree.md §8.4）。
+          ...(workspaceIdentity?.trim() ? { workspaceIdentity } : {}),
+          envelope,
+        })
+        .then(
+          (result) => {
+            if (!result.ok) {
+              toast(formatManagedWorktreeError(intl, result.error.code));
+              return;
+            }
+            // 主区切到创建记录；子任务启动后由 Shell 的 settlement 处理打开（§3.6）。
+            viewWorktreeCreation(workspacePath, result.creationId, workspaceIdentity);
+          },
+          (error: unknown) => {
+            logger.warn("[v4-pane] fork 到 worktree 失败", { error });
+            toast(formatManagedWorktreeError(intl, error));
+          },
+        );
     },
     [
       baseWorkspaceServices.managedWorktreeService,
@@ -4587,9 +4761,13 @@ export function SessionPane({
       workspaceMode: "preserve" | "rewind" = "preserve",
       conversationQuotes?: import("@zcode/shared").ConversationSelectionText[],
       submission?: ComposerSubmissionConfig | null,
+      // 只有 composer 的真实用户提交携带；配置读取失败后的自动重发不计入编辑埋点。
+      telemetrySeed?: ConversationPromptTelemetrySeed,
+      options?: ConversationComposerSendOptions,
     ) => {
       const current = snapshotRef.current;
       if (!sessionId || current === null) return false;
+      const editOrigin = captureHighspeedPaneOrigin();
       if (
         !newText.trim() &&
         (!attachments || attachments.length === 0) &&
@@ -4598,49 +4776,142 @@ export function SessionPane({
         logger.warn("[v4-pane] edit 跳过：编辑内容为空且无附件");
         return false;
       }
-      // 编辑重发按当前的主动发送处理：模型取输入区此刻的选择，而不是被 rewind 那轮的
-      // canonical intent；缺省（只读子会话 / 草稿配置未就绪）才回退原 intent 的模型。
+      const intent = resolveConversationSubmission(newText, attachments, {
+        contextAttachmentCount: options?.contextAttachmentCount ?? conversationQuotes?.length ?? 0,
+        enabledCommandNames: appSlashCommands?.some(
+          (command) => command.value === "side" || command.value === "btw",
+        )
+          ? availableSelectionSideSlashCommandNames
+          : [],
+      });
+      if (intent.kind === "emptyGoal" || intent.kind === "unsupportedGoal") {
+        toast(
+          intl.formatMessage({
+            id:
+              intent.kind === "emptyGoal"
+                ? "chat.goal.emptyObjective"
+                : "chat.goal.unsupportedCommand",
+          }),
+        );
+        return "blocked" as const;
+      }
+      if (
+        submission?.planEnabled &&
+        (intent.kind === "sendGoalCommand" || intent.kind === "resumeGoal")
+      ) {
+        toast(intl.formatMessage({ id: "chat.goal.planModeBlocked" }));
+        return "blocked" as const;
+      }
+      if (intent.kind === "sendText" || intent.kind === "sendGoalCommand") {
+        if (submission) {
+          const selection = await recommendStartPlan(submission.modelSelection);
+          if (!selection) return false;
+          submission = { ...submission, modelSelection: selection };
+        }
+      }
+      if (intent.kind === "createSelectionSideSession") {
+        if (!selectionSideChatKey || !onOpenSelectionSideChat) return false;
+        const inherited = resolveSelectionSideInheritedModel(current.config, modelSelectionView);
+        const chosen = inherited ? await recommendStartPlan(inherited) : undefined;
+        if (chosen === null) return false;
+        if (submission && chosen) submission = { ...submission, modelSelection: chosen };
+      }
+      const highspeed =
+        intent.kind === "sendText"
+          ? await prepareHighspeedSendContext(
+              sessionId,
+              prepareHighspeedTurnFrom(editOrigin),
+              submission?.modelSelection,
+            )
+          : null;
+      const genUiContext =
+        intent.kind === "sendText" && baseWorkspaceServices.genUiService
+          ? await baseWorkspaceServices.genUiService
+              .listState({ workspacePath, workspaceIdentity, sessionId })
+              .then(selectGenUiModelContext)
+              .catch(() => [])
+          : [];
+      // fork: 编辑重发按当前输入区的选择处理：模型取输入区此刻的选择，而不是被 rewind 那轮的
+      // canonical intent；缺省（只读子会话 / 草稿配置未就绪）才回退调用方传入的提交快照。
       // 加速抽卡也必须用同一个选择，否则 prepare 会按会话投影的旧模型抽卡。
       const composerSubmission = createSubmissionFromComposer();
-      const submissionSelection = composerSubmission?.modelSelection;
-      const highspeed = await prepareHighspeedSendContext(
-        sessionId,
-        prepareHighspeedTurnFrom(captureHighspeedPaneOrigin()),
-        submissionSelection,
-      );
+      if (composerSubmission) submission = composerSubmission;
       const latest = snapshotRef.current;
       if (!latest || latest.sessionId !== sessionId) {
         logger.warn("[v4-pane] edit 跳过：Highspeed prepare 后 session 已切换");
         return false;
       }
+      // 必须在 dispatch 前取：ACK 时被编辑的轮次已从行窗口截掉。
+      const rewindTarget = telemetrySeed
+        ? resolveConversationRewindTarget(latest.rows.window, target.rowId)
+        : null;
+      let editCommandId: string | null = null;
+      // 运行中编辑重发会先打断当前轮（空闲时没有 active 轮，不记）。
+      const revokeEditIntent = conversationTelemetry?.noteInterruptIntent({
+        sessionId,
+        source: "edit_resend",
+      });
       const ack = await dispatchCommand(
         "editUserQuery",
         {
           target,
           newText,
+          replacementKind: intent.kind,
+          contextAttachmentCount:
+            options?.contextAttachmentCount ?? conversationQuotes?.length ?? 0,
+          genUiContext,
+          ...(options?.source ? { source: options.source } : {}),
+          ...(options?.sharedContextRefs?.length
+            ? { context_refs: options.sharedContextRefs }
+            : {}),
           workspaceMode,
           conversationQuotes,
           // editUserQuery 的 attachments 缺省表示保留 canonical 原附件；
           // 只有显式透传 []，CLI 才能区分“用户删除全部”与“调用方未修改附件”。
           ...(attachments ? { attachments: [...attachments] } : {}),
-          ...(submissionSelection ? { modelSelection: submissionSelection } : {}),
-          // 输入区此刻的协作模式 / plan 开关随本次编辑固定，
-          // 否则重发会沿用被 rewind 那轮的历史配置。
-          ...(composerSubmission?.mode ? { mode: composerSubmission.mode } : {}),
-          ...(composerSubmission?.planEnabled !== undefined
-            ? { planEnabled: composerSubmission.planEnabled }
+          // composer 编辑态复用普通发送的工具栏：本次使用输入区此刻的模型/模式/Plan。
+          ...(submission
+            ? {
+                modelSelection: submission.modelSelection,
+                mode: submission.mode,
+                planEnabled: submission.planEnabled,
+              }
             : {}),
           // 加速本轮的执行材料必须覆盖普通 Selection；CLI 只在 Selection 指向
           // 加速 Provider 且凭据齐备时才把它当加速编辑。
-          ...highspeed.override,
+          ...(highspeed?.override ?? {}),
         },
         sessionId,
         latest.revision,
         latest.logEpoch,
-        undefined,
-        highspeed.acceleratedCard,
+        // Bug 根因：编辑重发曾不带 seed，这一轮没有 send_btn / completion / agent_step。
+        // localTtft 维持原口径不纳入编辑轮。
+        telemetrySeed && {
+          ...telemetrySeed,
+          localTtft: undefined,
+          extraDetail: { ...telemetrySeed.extraDetail, send_type: "edit" },
+        },
+        highspeed?.acceleratedCard,
+        (envelope) => {
+          editCommandId = envelope.commandId;
+        },
       );
+      if (platform && rewindTarget && editCommandId) {
+        void reportAppTelemetryEvent(
+          platform,
+          buildConversationRewindTelemetryEvent({
+            action: "edit_resend",
+            sessionId,
+            commandId: editCommandId,
+            target: rewindTarget,
+            workspaceMode,
+            ack,
+          }),
+          "SessionPane",
+        );
+      }
       if (ack.status !== "accepted" && ack.status !== "duplicate") {
+        revokeEditIntent?.();
         logger.warn(`[v4-pane] edit 被拒绝: ${ack.status} ${ack.reasonCode ?? ""}`);
         return false;
       }
@@ -4648,11 +4919,23 @@ export function SessionPane({
       return ack;
     },
     [
+      appSlashCommands,
+      availableSelectionSideSlashCommandNames,
+      baseWorkspaceServices,
       captureHighspeedPaneOrigin,
-      createSubmissionFromComposer,
+      conversationTelemetry,
       dispatchCommand,
+      intl,
+      modelSelectionView,
+      onOpenSelectionSideChat,
+      platform,
       prepareHighspeedTurnFrom,
+      recommendStartPlan,
+      selectionSideChatKey,
       sessionId,
+      workspaceIdentity,
+      workspacePath,
+      createSubmissionFromComposer,
     ],
   );
 
@@ -4706,8 +4989,6 @@ export function SessionPane({
       text: string,
       options?: ConversationComposerSendOptions,
     ): Promise<ConversationComposerSendResult> => {
-      const workspaceMode = composerEditWorkspaceModeRef.current;
-      composerEditWorkspaceModeRef.current = "preserve";
       const current = snapshotRef.current;
       if (!sessionId || current === null) return "blocked";
       const submission =
@@ -4720,11 +5001,16 @@ export function SessionPane({
           { rowId: editSession.target.rowId, entityId: editSession.target.entityId },
           text,
           attachments,
-          workspaceMode,
+          editSession.rewindSelected && editSession.workspaceRewind?.enabled
+            ? "rewind"
+            : "preserve",
           // 引用缺省会让 CLI 回退到原消息的引用；编辑态展示的是完整列表，必须显式提交。
           options?.conversationQuotes ?? [],
           submission,
+          options?.telemetrySeed,
+          options,
         );
+        if (result === "blocked") return "blocked";
         if (result === false) {
           toast(intl.formatMessage({ id: "chat.composerEdit.saveFailed" }));
           return "blocked";
@@ -4734,7 +5020,7 @@ export function SessionPane({
           result.result.disposition === "blocked" &&
           result.result.preview
         ) {
-          // 「对话 + 文件重置」遇到文件冲突：保持编辑态，由冲突对话框决定是否只重置对话。
+          // 文件回退被阻止：保持编辑态，由用户决定是否改为只重置对话。
           useComposerEditStore
             .getState()
             .update(editKey, { conflictPreview: result.result.preview });
@@ -4742,7 +5028,23 @@ export function SessionPane({
         }
         // 编辑态在 composer 结算（附件 adopt）后由 onSubmissionSettled 退出。
         focusTimelineToLatest();
-        if (submission) promptApplyEditConfigToQueue(submission);
+        if (result.result?.type === "createSelectionSideSession") {
+          onOpenSelectionSideChat?.({
+            workspacePath,
+            ...(workspaceIdentity ? { workspaceIdentity } : {}),
+            ...(remoteSessionId ? { remoteSessionId } : {}),
+            parentSessionId: sessionId,
+            childSessionId: result.result.sessionId,
+          });
+        } else if (
+          submission &&
+          (result.result?.type !== "editUserQuery" ||
+            !result.result.replacementKind ||
+            result.result.replacementKind === "sendText" ||
+            result.result.replacementKind === "sendGoalCommand")
+        ) {
+          promptApplyEditConfigToQueue(submission);
+        }
         return "sent";
       }
       const kindMismatch = composerEditQueueKindMismatch(editSession.inputKind, text);
@@ -4790,8 +5092,12 @@ export function SessionPane({
       handleEdit,
       intl,
       promptApplyEditConfigToQueue,
+      onOpenSelectionSideChat,
+      remoteSessionId,
       sessionId,
+      workspaceIdentity,
       workspaceKey,
+      workspacePath,
     ],
   );
 
@@ -4826,17 +5132,13 @@ export function SessionPane({
   // 上面那个 ref 的唯一赋值点（见 handleSendWorkflowSaveRequest 的说明）。
   sendTextRef.current = handleSendText;
 
-  const handleComposerEditRewindWorkspace = useCallback(() => {
-    composerEditWorkspaceModeRef.current = "rewind";
-    setComposerEditSubmitRequest((request) => request + 1);
-  }, []);
   const handleComposerEditConflictConversationOnly = useCallback(() => {
     if (sessionId) {
-      useComposerEditStore
-        .getState()
-        .update(composerEditSessionKey(workspaceKey, sessionId), { conflictPreview: undefined });
+      useComposerEditStore.getState().update(composerEditSessionKey(workspaceKey, sessionId), {
+        conflictPreview: undefined,
+        rewindSelected: false,
+      });
     }
-    composerEditWorkspaceModeRef.current = "preserve";
     setComposerEditSubmitRequest((request) => request + 1);
   }, [sessionId, workspaceKey]);
   const handleComposerEditConflictOpenChange = useCallback(
@@ -5009,12 +5311,20 @@ export function SessionPane({
           });
           return null;
         }
-        return dispatchCommand(
+        // 队列项「立即」会先停掉正在运行的轮再执行这一项。
+        const revokeIntent = conversationTelemetry?.noteInterruptIntent({
+          sessionId,
+          source: "queue_send_now",
+        });
+        const ack = await dispatchCommand(
           "sendQueuedNow",
           { queueItemId, ...highspeedOverride },
           sessionId,
           latest.revision,
         );
+        // 被拒或 noop 都没有打断这一轮。
+        if (ack.status !== "accepted" && ack.status !== "duplicate") revokeIntent?.();
+        return ack;
       })().then((ack) => {
         if (!ack) return;
         if (ack.status !== "accepted" && ack.status !== "noop") {
@@ -5024,6 +5334,7 @@ export function SessionPane({
     },
     [
       captureHighspeedPaneOrigin,
+      conversationTelemetry,
       dispatchCommand,
       focusTimelineToLatest,
       prepareHighspeedTurnFrom,
@@ -5532,15 +5843,24 @@ export function SessionPane({
         sessionId,
         foregroundExecutionId: foregroundExecutionId ?? "",
       });
+      // 中断来源埋点（2026-12-04）：埋点只看得到「这一轮被用户打断」，分不清停止和插入；
+      // 发命令前把意图记到正在运行的轮上，completion 结算时写成 interrupt_source。
+      // 被拒（例如前台执行已换）或 noop 时撤销，避免把来源留在之后由别的入口停止的轮上。
+      const revokeIntent = conversationTelemetry?.noteInterruptIntent({
+        sessionId,
+        source: source === "button" ? "stop_button" : "stop_escape",
+      });
       void dispatchCommand(
         "stop",
         foregroundExecutionId ? { expectedForegroundExecutionId: foregroundExecutionId } : {},
         sessionId,
-      ).catch((error) => {
+      ).then((ack) => {
+        if (ack.status !== "accepted" && ack.status !== "duplicate") revokeIntent?.();
+      }, (error) => {
         logger.lifecycle.warn(`[v4-pane] stop 失败: ${String(error)}`);
       });
     },
-    [dispatchCommand, sessionId],
+    [conversationTelemetry, dispatchCommand, sessionId],
   );
 
   const handlePauseGoal = useCallback(() => {
@@ -5566,6 +5886,12 @@ export function SessionPane({
   // 主、辅对话可同时 focused（各自布局的可见态），不能据此争抢窗口 Esc。
   // 面板打开时按 DOM 归属隔离；关闭时由 Shell 授权主区接收对话外 Esc，避免焦点离开输入框后无法停止。
   // 保留窗口冒泡阶段，让 mention/slash 的 preventDefault 和 dialog 优先处理。
+  // 语音输入快捷键沿用同一归属判定：区域内按事件目标归属，区域外只归焦点主区（isKeyboardEventForPane）。
+  const ownsComposerKeyboardShortcut = useCallback(
+    (event: KeyboardEvent) =>
+      isKeyboardEventForPane(event, paneRef.current, focused && allowEscapeStopOutsidePane),
+    [allowEscapeStopOutsidePane, focused],
+  );
   useEffect(() => {
     if (!focused || readOnly) return;
     if (!sessionId || !snapshot?.control.canStop) return;
@@ -5718,10 +6044,11 @@ export function SessionPane({
     workspaceIdentity,
     forkActionsEnabled && !compactForRemoteControl,
   );
+  // 辅助对话复用主对话的注释能力：注释写入本 pane（子会话）自己的 composer，不再排除辅助对话。
   const selectionCommentSupported = useSelectionCommentSupport(
     workspacePath,
     workspaceIdentity,
-    Boolean(sessionId) && !readOnly && !selectionSideChat && !isMobileTextInputViewport,
+    Boolean(sessionId) && !readOnly && !isMobileTextInputViewport,
   );
   // value 保持稳定引用，避免每次渲染让所有行组件的 memo 失效。
   const forkDestinationValue = useMemo(
@@ -5927,111 +6254,6 @@ export function SessionPane({
     return () => setSelectionSideChatBlocked(sessionId, false);
   }, [blockingInteractionId, selectionSideChat, sessionId]);
   const isOfficeMode = useIsOfficeMode();
-  const statusPanelModel = useMemo(
-    () =>
-      buildConversationStatusPanelModel({
-        isOfficeMode,
-        workspacePath,
-        gitSummary,
-        gitDirtyFileCount,
-        gitWorktreeChangeSummary,
-        goal: selectionSideChat ? null : (snapshot?.goal ?? null),
-        sessionPlans: state.sessionPlans,
-        plan: snapshot?.plan ?? null,
-        backgroundWorks: snapshot?.backgroundWorks ?? [],
-        runningSubagents: subagents.running,
-        workflowRuns: snapshot?.workflowRuns?.runs ?? [],
-      }),
-    [
-      isOfficeMode,
-      gitDirtyFileCount,
-      gitSummary,
-      gitWorktreeChangeSummary,
-      snapshot?.backgroundWorks,
-      snapshot?.goal,
-      snapshot?.plan,
-      snapshot?.workflowRuns,
-      state.sessionPlans,
-      selectionSideChat,
-      subagents.running,
-      workspacePath,
-    ],
-  );
-  const runningBackgroundWorkCount =
-    statusPanelModel.runningBashWorks.length +
-    statusPanelModel.runningSubagentWorks.length +
-    statusPanelModel.runningWorkflowRuns.length;
-  const runningTerminalCount = statusPanelModel.runningBashWorks.length;
-  const runningAgentCount = statusPanelModel.runningSubagentWorks.length;
-  const runningWorkflowCount = statusPanelModel.runningWorkflowRuns.length;
-  useEffect(() => {
-    setTerminalSectionOpen(false);
-    setAgentSectionOpen(false);
-  }, [sessionId]);
-  useEffect(() => {
-    if (runningTerminalCount === 0) {
-      setTerminalSectionOpen(false);
-    }
-  }, [runningTerminalCount]);
-  // 「工作流」分区跟着「有没有活的 run」走（docs/dynamic-workflow/presentation.md「Other places a
-  // run appears」）：在跑数从 0 变成 ≥1 时打开、归零时折起，进入会话时按该会话重新判定。只在这个
-  // 布尔翻转（或换会话）时写入，所以读者手动折起后，run 还在跑就一直保持折起。
-  // Bug 原因：过去它和终端 / 智能体一样默认折起；胶囊改为按名字显示工作流后，点开胶囊反而把刚才
-  // 看到的那条 run 折进了分区里——展开后看到的比胶囊还少。
-  const hasLiveWorkflowRun = runningWorkflowCount > 0;
-  useEffect(() => {
-    setWorkflowSectionOpen(hasLiveWorkflowRun);
-  }, [hasLiveWorkflowRun, sessionId]);
-  useEffect(() => {
-    if (runningAgentCount === 0) {
-      setAgentSectionOpen(false);
-    }
-  }, [runningAgentCount]);
-  // composer 徽标直达：唯一在跑的是一条可开
-  // 详情页的 workflow run 时，徽标点击直接开它的 side tab，胶囊不动。判定吃胶囊的同一份模型；
-  // 宿主没给 onOpenWorkflowRun（面板行同样不可点）时不直达。
-  const soleRunningWorkflowRunTarget = useMemo(
-    () => (onOpenWorkflowRun ? resolveSoleRunningWorkflowRunTarget(statusPanelModel) : null),
-    [onOpenWorkflowRun, statusPanelModel],
-  );
-  const handleOpenRunningBackgroundWorks = useCallback(() => {
-    if (runningBackgroundWorkCount === 0) return;
-    if (soleRunningWorkflowRunTarget) {
-      // 与面板行同一个 handler：不存在第二条打开路径。
-      handleOpenWorkflowRunFromPanel(soleRunningWorkflowRunTarget);
-      return;
-    }
-    // 产品规则：Composer 是全部实时活动的入口；分区拆开后一次点击仍要展开所有非空类型，
-    // 但三个区块后续保持独立折叠状态，不能再共享一个 open 布尔值。
-    setTerminalSectionOpen(runningTerminalCount > 0);
-    setAgentSectionOpen(runningAgentCount > 0);
-    setWorkflowSectionOpen(runningWorkflowCount > 0);
-    handleSummaryPanelVariantChange("panel");
-  }, [
-    handleOpenWorkflowRunFromPanel,
-    handleSummaryPanelVariantChange,
-    runningAgentCount,
-    runningBackgroundWorkCount,
-    runningTerminalCount,
-    runningWorkflowCount,
-    soleRunningWorkflowRunTarget,
-  ]);
-  const statusPanelVariant = resolveConversationStatusPanelVariant({
-    variantOverride: effectiveSummaryPanelVariantOverride,
-  });
-  // 若只有 status panel 内部知道自动展开态，而 timeline/composer 未同步调整布局，
-  // 宽屏下就会出现面板覆盖内容。因此外层布局也必须使用同一展开状态。
-  const shouldUseStatusPanelInlineLayout =
-    !isDraft &&
-    shouldUseConversationStatusPanelInlineLayout({
-      hasContent: statusPanelModel.hasContent,
-      variant: statusPanelVariant,
-    });
-  const statusPanelLayout = !shouldUseStatusPanelInlineLayout
-    ? "none"
-    : statusPanelVariant === "auto"
-      ? "auto"
-      : "inline";
   const controlLastError = snapshot?.control.lastError ?? null;
   const controlLastErrorKey = controlLastError
     ? createSessionErrorKey(snapshot?.sessionId ?? sessionId, controlLastError)
@@ -6051,8 +6273,13 @@ export function SessionPane({
     error: controlLastError,
     errorKey: controlLastErrorKey,
     phase: snapshot?.control.phase ?? null,
-    providerId: snapshot?.config.provider ?? null,
-    modelId: snapshot?.config.model ?? null,
+    // 草稿的模型选择尚未提交到会话快照；旧初始快照不能覆盖当前输入框所选供应商。
+    providerId: isDraft
+      ? (draftConfig.modelSelection?.providerId ?? null)
+      : (snapshot?.config.provider ?? null),
+    modelId: isDraft
+      ? (draftConfig.modelSelection?.modelId ?? null)
+      : (snapshot?.config.model ?? null),
     usageStatsService: baseWorkspaceServices.usageStatsService,
     mcpUnavailableNotice,
   });
@@ -6228,7 +6455,6 @@ export function SessionPane({
       if (warnings.length > 0) {
         collectedWarnings = {
           issues: warnings,
-          issueCount: warnings.length,
           ...(progress.omittedWarningCount
             ? { omittedIssueCount: progress.omittedWarningCount }
             : {}),
@@ -6270,12 +6496,8 @@ export function SessionPane({
       // collectedWarnings 只在 progress 回调里赋值，TS 的控制流分析看不到跨闭包写入，
       // 会把它收窄成 null，这里显式还原真实类型。
       if (warnings) {
-        toast(
-          intl.formatMessage(
-            { id: "conversationShare.publishSucceededWithSkips" },
-            { count: warnings.issueCount },
-          ),
-        );
+        // 不写数量：warning 里有降级提示，不全是被跳过的文件，计数会误导（详情在成功浮窗）。
+        toast(intl.formatMessage({ id: "conversationShare.publishSucceededWithSkips" }));
       } else {
         toast(intl.formatMessage({ id: "conversationShare.publishSucceeded" }));
       }
@@ -6286,7 +6508,11 @@ export function SessionPane({
       const messageId =
         resolvedMessageId === "conversationShare.publishFailed" ? undefined : resolvedMessageId;
       updateShareDockState(sessionId, {
-        attempt: retainConversationShareAttemptAfterFailure(shareAttempt, details.code),
+        attempt: retainConversationShareAttemptAfterFailure(
+          shareAttempt,
+          details.code,
+          details.rejection?.rule,
+        ),
         error:
           details.issues && details.issues.length > 0
             ? {
@@ -6316,6 +6542,9 @@ export function SessionPane({
                 code: details.code,
                 rejection: details.rejection,
                 messageId,
+                ...(details.retryAfterMs === undefined
+                  ? {}
+                  : { retryAfterSeconds: Math.ceil(details.retryAfterMs / 1000) }),
               },
       });
       logger.warn("[conversation-share] 会话发布失败", {
@@ -6394,9 +6623,6 @@ export function SessionPane({
 
   const handleDismissShareError = useCallback(() => {
     if (sessionId) updateShareDockState(sessionId, { error: null });
-  }, [sessionId, updateShareDockState]);
-  const handleDismissShareWarnings = useCallback(() => {
-    if (sessionId) updateShareDockState(sessionId, { warnings: null });
   }, [sessionId, updateShareDockState]);
 
   const handleDeselectShareTurn = useCallback(
@@ -6555,8 +6781,105 @@ export function SessionPane({
 
   // subagent 右侧 child tab 是观察视图；复用普通 SessionPane 时
   // 若仍创建 composer，会让用户误以为可以直接向 child session 继续输入。
+  const showQuotaBanner =
+    quotaBanner.state.visible &&
+    !quotaBanner.dismissed &&
+    (!projectedComposerError || quotaBanner.takesOverError || quotaBanner.state.blocksSubmit);
+  const statusCapsules = !isDraft ? (
+    <ConversationStatusPanel
+      latestFileChanges={snapshot?.latestFileChanges}
+      fileChangesContext={rowContext}
+      worktreeRoot={sessionWorktreeRoot}
+      workspacePath={workspacePath}
+      workspaceIdentity={workspaceIdentity}
+      goal={selectionSideChat ? null : (snapshot?.goal ?? null)}
+      plan={snapshot?.plan ?? null}
+      backgroundWorks={snapshot?.backgroundWorks ?? []}
+      runningSubagents={subagents.running}
+      endedSubagents={subagents.ended}
+      completedActivityCount={snapshot?.completedActivityCount}
+      activitySummaryDismissed={snapshot?.activitySummaryDismissed}
+      activityAvatarDismissed={snapshot?.activityAvatarDismissed}
+      workflowRuns={snapshot?.workflowRuns?.runs ?? []}
+      endedSubagentCount={subagents.endedTotal}
+      rootSessionId={rootSessionId ?? sessionId ?? undefined}
+      parentSessionId={sessionId ?? undefined}
+      onPauseGoal={
+        !readOnly && !selectionSideChat && snapshot?.availability.pauseGoal.allowed
+          ? handlePauseGoal
+          : undefined
+      }
+      onResumeGoal={
+        !readOnly && !selectionSideChat && snapshot?.availability.resumeGoal.allowed
+          ? handleResumeGoal
+          : undefined
+      }
+      onOpenBackgroundBash={
+        onOpenBackgroundBash && sessionId
+          ? (work) =>
+              onOpenBackgroundBash({
+                workspacePath,
+                workspaceIdentity: workspaceIdentity ?? undefined,
+                remoteSessionId: remoteSessionId ?? undefined,
+                rootSessionId: rootSessionId ?? sessionId,
+                sessionId,
+                workId: work.workId,
+                title: work.title,
+              })
+          : undefined
+      }
+      onCancelBackgroundWork={readOnly || runtimeOffline ? undefined : handleCancelBackgroundWork}
+      onStopSubagent={readOnly || runtimeOffline ? undefined : handleStopSubagent}
+      timersPaused={runtimeOffline}
+      pendingSubagentStops={panelPendingSubagentStops}
+      onOpenSubagentSession={onOpenSubagentSession ? handleOpenSubagentSession : undefined}
+      onOpenSubagentDirectory={
+        onOpenSubagentDirectory && !compactForRemoteControl
+          ? handleOpenSubagentDirectory
+          : undefined
+      }
+      onOpenWorkflowRun={
+        onOpenWorkflowRun && sessionId ? handleOpenWorkflowRunFromPanel : undefined
+      }
+      endedWorkflowRunCount={endedWorkflowRunCount}
+      onOpenWorkflowRunDirectory={
+        onOpenWorkflowRunDirectory && !compactForRemoteControl
+          ? handleOpenWorkflowRunDirectoryFromPanel
+          : undefined
+      }
+    />
+  ) : null;
+
+  const pendingGuideProjection = snapshot ? projectPendingGuideQueue(snapshot.queue) : null;
+  // 子组件返回 null 不会让 React 元素变成假值；用同一可见队列控制内容和阻塞态外层留白。
+  const visibleQueue = pendingGuideProjection?.visibleQueue ?? snapshot?.queue;
+  const queueNode =
+    sessionId && visibleQueue && visibleQueue.items.length > 0 ? (
+      <ConversationQueuePanel
+        key="conversation-queue"
+        queue={visibleQueue}
+        onDeleteItem={handleDeleteQueueItem}
+        onEditItem={composerEdit.beginQueueItemEdit}
+        pendingEditQueueItemId={composerEdit.pendingLockQueueItemId}
+        editorId={composerEdit.editorId}
+        activeEditQueueItemId={
+          composerEdit.editSession?.target.kind === "queueItem"
+            ? composerEdit.editSession.target.queueItemId
+            : null
+        }
+        activeEditLockConfirmed={composerEdit.editSession?.lockConfirmed ?? false}
+        onReleaseEditLock={composerEdit.releaseQueueItemEditLock}
+        onFocusEditInComposer={composerEdit.requestEditFocus}
+        onSendNow={handleSendQueuedNow}
+        onMoveItem={handleReorderQueueItem}
+        onResume={handleResumeQueue}
+      />
+    ) : null;
   const composerNode = readOnly ? null : (
     <ConversationComposer
+      // 浮窗复用同一会话，只隐藏状态栏投影，不清理快照。
+      statusContent={showQuotaBanner || isFloatingPresentation ? null : statusCapsules}
+      queueContent={blockingInteractionId ? null : queueNode}
       key="conversation-composer"
       // Snapshot 仍服务用量、路由与运行态；工具栏的 mode/model 只读下方 Composer Draft。
       snapshot={snapshot}
@@ -6603,6 +6926,7 @@ export function SessionPane({
       externalTextInsertRequest={focused && sessionId === null ? composerTextInsertRequest : null}
       onExternalTextInsertApplied={handleExternalTextInsertApplied}
       autoFocusEnabled={focused}
+      ownsKeyboardShortcut={ownsComposerKeyboardShortcut}
       disabled={
         connecting ||
         draftRuntimeRebuilding ||
@@ -6612,6 +6936,7 @@ export function SessionPane({
       isWebRemoteControl={compactForRemoteControl}
       workspacePath={workspacePath}
       workspaceIdentity={workspaceIdentity}
+      worktreeCwd={sessionWorktreeRoot ? sessionCwd : undefined}
       remoteSessionId={remoteSessionId ?? undefined}
       modelSelectionView={modelSelectionDisplayView}
       modelSelectionState={modelSelectionRead.state}
@@ -6643,7 +6968,14 @@ export function SessionPane({
             submitting={state.optimisticCommands.some(
               (command) => command.type === "editUserQuery" || command.type === "editQueueItem",
             )}
-            onRewindWorkspace={handleComposerEditRewindWorkspace}
+            rewindSelected={composerEdit.editSession.rewindSelected === true}
+            onRewindChange={(rewindSelected) => {
+              if (sessionId) {
+                useComposerEditStore
+                  .getState()
+                  .update(composerEditSessionKey(workspaceKey, sessionId), { rewindSelected });
+              }
+            }}
             onCancel={composerEdit.cancelEdit}
           />
         ) : undefined
@@ -6655,16 +6987,9 @@ export function SessionPane({
       onSelectDraftPrefill={handleSelectDraftPrefill}
       onSelectDraftObfuscation={handleSelectDraftObfuscation}
       onSwitchMode={handleSwitchMode}
-      onOpenRunningBackgroundWorks={
-        sessionId && runningBackgroundWorkCount > 0 ? handleOpenRunningBackgroundWorks : undefined
-      }
-      backgroundWorkOpenTarget={soleRunningWorkflowRunTarget ? "workflow-run" : "panel"}
-      // 父轮结束后 subagents.running 的目录投影可能短暂落后于仍为 running 的
-      // backgroundWorks；Composer 若直接读目录会提前隐藏 Agent 入口。这里复用状态面板按
-      // childSessionId 精确回退后的计数，让两个入口共享同一份运行态真值。
-      runningSubagentCount={runningAgentCount}
       onRecoverCustomModelSelection={handleRecoverCustomModelSelection}
       onSendCompressionCommand={handleSendCompressionCommand}
+      modelGuide={modelGuide}
       error={composerError}
       onDismissError={handleDismissComposerError}
       onRetryInitialization={handleRetrySubscribe}
@@ -6673,6 +6998,7 @@ export function SessionPane({
       onOpenModelUpgrade={handleOpenModelUpgrade}
       modelConfigTarget={modelConfigTarget}
       onOpenCodeViewer={onOpenCodeViewer}
+      onOpenAttachmentPreview={onOpenAttachmentPreview ? handleOpenAttachmentPreview : undefined}
       suppressGoalCommands={selectionSideChat}
       appSlashCommands={appSlashCommands}
       onDropTargetControllerChange={handleDropTargetControllerChange}
@@ -6694,7 +7020,6 @@ export function SessionPane({
     },
     [sessionId, setAllPendingShareRows],
   );
-  const pendingGuideProjection = snapshot ? projectPendingGuideQueue(snapshot.queue) : null;
   const sharePopoverContent =
     readOnly || !sessionId ? null : publishedShareUrl ? (
       <ConversationShareSuccessDock
@@ -6737,9 +7062,7 @@ export function SessionPane({
         totalArtifacts={shareTotalArtifacts}
         pending={sharePublishing}
         error={shareError}
-        warnings={shareWarnings}
         onDismissError={handleDismissShareError}
-        onDismissWarnings={handleDismissShareWarnings}
         onCopyRequestId={handleCopyShareRequestId}
         onDeselectTurn={handleDeselectShareTurn}
         onTitleChange={handleShareTitleChange}
@@ -6753,34 +7076,43 @@ export function SessionPane({
     );
   // 目录失效仍禁止输入；将宿主已有原因放回原输入区，不在 pane 内探测或恢复目录。
   const conversationBottomDockContent = readOnly ? (
-    readOnlyReason ? (
-      <div
-        role="status"
-        data-testid="v4-workspace-readonly-notice"
-        className="w-full min-w-0 break-words rounded-xl border border-border bg-surface px-4 py-3 text-ui-base text-foreground-subtle"
-      >
-        {readOnlyReason}
-      </div>
-    ) : null
+    <>
+      {!isFloatingPresentation ? (
+        <ComposerStatusRow key={sessionId}>{statusCapsules}</ComposerStatusRow>
+      ) : null}
+      {readOnlyReason ? (
+        <div
+          role="status"
+          data-testid="v4-workspace-readonly-notice"
+          className="w-full min-w-0 break-words rounded-xl border border-border bg-surface px-4 py-3 text-ui-base text-foreground-subtle"
+        >
+          {readOnlyReason}
+        </div>
+      ) : null}
+    </>
   ) : (
     <>
-      {quotaBanner.state.visible &&
-      !quotaBanner.dismissed &&
-      (!projectedComposerError || quotaBanner.takesOverError || quotaBanner.state.blocksSubmit) ? (
-        <ConversationQuotaBanner
-          state={quotaBanner.state}
-          onShown={quotaBanner.markShown}
-          billingDiscountActive={billingDiscount.active}
-          billingDiscountConfig={billingDiscount.config}
-          upgradeActionLabelId={quotaBanner.upgradeActionLabelId}
-          onUpgrade={
-            quotaBanner.upgradeProviderId && codingPlanUpgradeDialog
-              ? handleOpenQuotaUpgrade
-              : undefined
-          }
-          onDismiss={quotaBanner.dismiss}
-        />
-      ) : null}
+      {/* 购买完成刷新会令额度横幅消失；容器需继续挂载，避免连带销毁用户正在查看的支付结果。 */}
+      <ConversationQuotaBanner
+        visible={showQuotaBanner}
+        state={quotaBanner.state}
+        onShown={quotaBanner.markShown}
+        creditsProviderId={quotaBanner.creditsProviderId}
+        creditsScope={quotaBanner.creditsScope}
+        creditsRolloutEnabled={quotaBanner.creditsRolloutEnabled}
+        canOpenCreditsPurchase={quotaBanner.canOpenCreditsPurchase}
+        creditsPurchaseEligibility={quotaBanner.creditsPurchaseEligibility}
+        onCreditsRefresh={quotaBanner.refreshCredits}
+        billingDiscountActive={billingDiscount.active}
+        billingDiscountConfig={billingDiscount.config}
+        upgradeActionLabelId={quotaBanner.upgradeActionLabelId}
+        onUpgrade={
+          quotaBanner.upgradeProviderId && codingPlanUpgradeDialog
+            ? handleOpenQuotaUpgrade
+            : undefined
+        }
+        onDismiss={quotaBanner.dismiss}
+      />
       {runtimeExitBanner}
       {recoverableCommand ? (
         <PendingCommandRecoveryBanner
@@ -6789,27 +7121,6 @@ export function SessionPane({
             recoverableCommand.replay.kind === "input" ? handleResendPendingCommand : undefined
           }
           onDismiss={handleDismissPendingRecovery}
-        />
-      ) : null}
-      {sessionId && snapshot ? (
-        <ConversationQueuePanel
-          key="conversation-queue"
-          queue={pendingGuideProjection?.visibleQueue ?? snapshot.queue}
-          onDeleteItem={handleDeleteQueueItem}
-          onEditItem={composerEdit.beginQueueItemEdit}
-          pendingEditQueueItemId={composerEdit.pendingLockQueueItemId}
-          editorId={composerEdit.editorId}
-          activeEditQueueItemId={
-            composerEdit.editSession?.target.kind === "queueItem"
-              ? composerEdit.editSession.target.queueItemId
-              : null
-          }
-          activeEditLockConfirmed={composerEdit.editSession?.lockConfirmed ?? false}
-          onReleaseEditLock={composerEdit.releaseQueueItemEditLock}
-          onFocusEditInComposer={composerEdit.requestEditFocus}
-          onSendNow={handleSendQueuedNow}
-          onMoveItem={handleReorderQueueItem}
-          onResume={handleResumeQueue}
         />
       ) : null}
       {/* Bugfix: v4 权限/问答等待态只是 runtime 的阻塞交互，必须和 composer
@@ -6830,6 +7141,9 @@ export function SessionPane({
           }
         />
       ) : null}
+      {/* 阻塞交互只隐藏编辑器；队列是已接纳输入，必须仍可管理。
+          独立展示时抵消队列衔接输入框的负边距，不改变原命令或数据归属。 */}
+      {blockingInteractionId && queueNode ? <div className="pb-7">{queueNode}</div> : null}
       {composerNode}
       {composerEdit.editSession?.conflictPreview ? (
         <ConversationFileRewindDialog
@@ -6911,6 +7225,8 @@ export function SessionPane({
     >
       <div
         ref={paneRef}
+        // 窗口级快捷键按此标记路由到所在对话区域（isKeyboardEventForPane）
+        data-session-pane-root=""
         data-testid={testId(TID_V4_SESSION_PANE, paneId)}
         data-session-id={sessionId ?? "draft"}
         data-session-lifecycle={state.lifecycle?.state}
@@ -6918,6 +7234,9 @@ export function SessionPane({
         data-initial-draft-provider={initialDraftConfigForDiagnostics?.provider ?? ""}
         data-initial-draft-model={initialDraftConfigForDiagnostics?.model ?? ""}
         data-projection-seq={snapshot?.seq ?? ""}
+        // 旧面板移除后，诊断仍应读取当前会话投影，不能回退到可能滞后的侧栏摘要。
+        data-goal-status={snapshot?.goal?.status}
+        data-goal-objective={snapshot?.goal?.objective}
         data-running-subagent-ids={subagents.running.map((item) => item.childSessionId).join(",")}
         data-running-subagent-work-ids={(snapshot?.backgroundWorks ?? [])
           .filter((work) => work.kind === "subagent" && work.status === "running")
@@ -6985,86 +7304,6 @@ export function SessionPane({
             onConfirm={handleConfirmShareSelection}
             onCancel={dismissShareSelectionPanel}
           />
-          {!isDraft ? (
-            <ConversationStatusPanel
-              workspacePath={workspacePath}
-              gitCwd={sessionCwd}
-              workspaceIdentity={workspaceIdentity}
-              gitSummary={gitSummary}
-              gitDirtyFileCount={gitDirtyFileCount}
-              gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
-              gitWorktreeChangeSummary={gitWorktreeChangeSummary}
-              activeTaskChangeSummary={activeTaskChangeSummary}
-              goal={selectionSideChat ? null : (snapshot?.goal ?? null)}
-              sessionPlans={state.sessionPlans}
-              plan={snapshot?.plan ?? null}
-              backgroundWorks={snapshot?.backgroundWorks ?? []}
-              runningSubagents={subagents.running}
-              workflowRuns={snapshot?.workflowRuns?.runs ?? []}
-              endedSubagentCount={subagents.endedTotal}
-              rootSessionId={rootSessionId ?? sessionId ?? undefined}
-              parentSessionId={sessionId ?? undefined}
-              isWebRemoteControl={compactForRemoteControl}
-              isMobileViewport={isMobileTextInputViewport}
-              layoutMode={statusPanelLayout}
-              summaryPanelVariantOverride={effectiveSummaryPanelVariantOverride}
-              onVariantChange={handleSummaryPanelVariantChange}
-              terminalSectionOpen={terminalSectionOpen}
-              onTerminalSectionOpenChange={setTerminalSectionOpen}
-              agentSectionOpen={agentSectionOpen}
-              onAgentSectionOpenChange={setAgentSectionOpen}
-              workflowSectionOpen={workflowSectionOpen}
-              onWorkflowSectionOpenChange={setWorkflowSectionOpen}
-              onRefreshGit={onRefreshGit}
-              onOpenGitReview={onOpenGitReview}
-              onPauseGoal={
-                !readOnly && !selectionSideChat && snapshot?.availability.pauseGoal.allowed
-                  ? handlePauseGoal
-                  : undefined
-              }
-              onResumeGoal={
-                !readOnly && !selectionSideChat && snapshot?.availability.resumeGoal.allowed
-                  ? handleResumeGoal
-                  : undefined
-              }
-              onOpenPlanDetail={onOpenPlanDetail ? handleOpenPlanDetail : undefined}
-              onOpenBackgroundBash={
-                onOpenBackgroundBash && sessionId
-                  ? (work) =>
-                      onOpenBackgroundBash({
-                        workspacePath,
-                        workspaceIdentity: workspaceIdentity ?? undefined,
-                        remoteSessionId: remoteSessionId ?? undefined,
-                        rootSessionId: rootSessionId ?? sessionId,
-                        sessionId,
-                        workId: work.workId,
-                        title: work.title,
-                      })
-                  : undefined
-              }
-              onCancelBackgroundWork={
-                readOnly || runtimeOffline ? undefined : handleCancelBackgroundWork
-              }
-              onStopSubagent={readOnly || runtimeOffline ? undefined : handleStopSubagent}
-              timersPaused={runtimeOffline}
-              pendingSubagentStops={panelPendingSubagentStops}
-              onOpenSubagentSession={onOpenSubagentSession ? handleOpenSubagentSession : undefined}
-              onOpenSubagentDirectory={
-                onOpenSubagentDirectory && !compactForRemoteControl
-                  ? handleOpenSubagentDirectory
-                  : undefined
-              }
-              onOpenWorkflowRun={
-                onOpenWorkflowRun && sessionId ? handleOpenWorkflowRunFromPanel : undefined
-              }
-              endedWorkflowRunCount={endedWorkflowRunCount}
-              onOpenWorkflowRunDirectory={
-                onOpenWorkflowRunDirectory && !compactForRemoteControl
-                  ? handleOpenWorkflowRunDirectoryFromPanel
-                  : undefined
-              }
-            />
-          ) : null}
 
           {readOnly && controlLastError ? (
             <div
@@ -7079,7 +7318,11 @@ export function SessionPane({
           {errored && remoteAvailable ? (
             <>
               <SessionSubscriptionErrorPanel
-                error={state.lastError ?? intl.formatMessage({ id: "chat.error.connectionLost" })}
+                error={
+                  state.lastError
+                    ? formatConversationSubscriptionError(intl, state.lastError)
+                    : intl.formatMessage({ id: "chat.error.connectionLost" })
+                }
                 sessionId={sessionId}
                 workspacePath={workspacePath}
                 onReconnect={handleRetrySubscribe}
@@ -7200,7 +7443,6 @@ export function SessionPane({
                         : undefined
                     }
                     compactEmptyStateWithDock={compactForRemoteControl}
-                    summaryPanelLayout={statusPanelLayout}
                     conversationFindQuery={!isDraft && focused ? conversationFindQuery : ""}
                     conversationFindActiveIndex={
                       !isDraft && focused ? conversationFindActiveIndex : -1
@@ -7215,21 +7457,26 @@ export function SessionPane({
                     onSearchResultHighlightDone={onSearchResultHighlightDone}
                     sessionPhase={isDraft ? undefined : snapshot?.control.phase}
                     selectionActions={
-                      !isDraft &&
-                      sessionId &&
-                      !readOnly &&
-                      !selectionSideChat &&
-                      !isMobileTextInputViewport
+                      // 辅助对话（selection side chat）复用主对话同一套选区注释：
+                      // handleAddSelectionToCurrentTask 按本 pane 的 sessionId（即子会话）写入，
+                      // 注释自然进辅助对话自己的 composer。辅助对话里不提供“再开辅助对话”。
+                      // enabled 由 focused（侧栏可见且为激活 tab）与阻塞态决定，收起侧栏、切 tab、
+                      // 出现阻塞都走同一条 enabled 变 false 路径，关闭浮层并丢弃未保存输入。
+                      !isDraft && sessionId && !readOnly && !isMobileTextInputViewport
                         ? {
                             enabled: resolveConversationSelectionTooltipEnabled({
                               selectionActionsEnabled: focused && !blockingInteractionId,
                               partialShareActive: shareActive,
                             }),
-                            sideActionDisabled: selectionSideActionBlocked,
                             commentEnabled: selectionCommentSupported,
                             annotationWorkspaceKey: workspaceKey,
                             onAddToCurrentTask: handleAddSelectionToCurrentTask,
-                            onAskInSideChat: handleOpenSelectionSideConversation,
+                            ...(selectionSideChat
+                              ? {}
+                              : {
+                                  sideActionDisabled: selectionSideActionBlocked,
+                                  onAskInSideChat: handleOpenSelectionSideConversation,
+                                }),
                           }
                         : undefined
                     }
@@ -7247,4 +7494,29 @@ export function SessionPane({
       {paneContent}
     </ToolPresentationCapabilitiesProvider>
   );
+}
+
+/** SessionPane 根节点选择器，对应根节点上的 data-session-pane-root。 */
+const SESSION_PANE_ROOT_SELECTOR = "[data-session-pane-root]";
+// TaskFindDialog 的行内查找条是 aria-modal="false" 的非模态 dialog，不拦截。
+const MODAL_DIALOG_SELECTOR = '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]';
+
+/**
+ * 窗口级快捷键的对话区域路由（docs/chat/composer-voice-input.md「快捷键」）。
+ * 一个窗口可能同时挂着多个 SessionPane（分屏、侧栏辅助对话、未显示的 workspace），各自在 window 上监听，
+ * 按事件目标所在的对话区域决定归属，保证只有一个 pane 响应：
+ * - 目标在某个 SessionPane 根节点内：只归该 pane；
+ * - 目标不在任何 SessionPane 内：在模态对话框里不处理，否则只归可接收区域外按键的 pane。
+ */
+function isKeyboardEventForPane(
+  event: KeyboardEvent,
+  pane: HTMLElement | null,
+  acceptOutsidePane: boolean,
+): boolean {
+  if (!pane) return false;
+  const target = event.target instanceof Element ? event.target : null;
+  const targetPane = target?.closest(SESSION_PANE_ROOT_SELECTOR) ?? null;
+  if (targetPane) return targetPane === pane;
+  if (target?.closest(MODAL_DIALOG_SELECTOR)) return false;
+  return acceptOutsidePane;
 }

@@ -10,11 +10,11 @@
 
 | 缩写 | Spec                                                                                                                                   |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `SB` | `packages/desktop/test/e2e/conversation-session/subagents/conversation-session-built-in-subagent-model-overrides.test.ts`                        |
+| `SB` | `packages/desktop/test/e2e/conversation-session/subagents/conversation-session-built-in-subagent-model-overrides.test.ts`              |
 | `SX` | `packages/desktop/test/e2e/conversation-session/manual-review/pending/conversation-session-subagent-runtime-catalog-reasoning.test.ts` |
-| `SL` | `packages/desktop/test/e2e/coding-plan/account/subagent-coding-plan-login-catalog-stale.test.ts`                                                           |
+| `SL` | `packages/desktop/test/e2e/coding-plan/account/subagent-coding-plan-login-catalog-stale.test.ts`                                       |
 | `SM` | `packages/desktop/test/e2e/start-plan-manual-claim-experience.test.ts`                                                                 |
-| `SE` | `packages/desktop/test/e2e/settings/agent/settings-subagent-create-edit-persistence.test.ts`                                                 |
+| `SE` | `packages/desktop/test/e2e/settings/agent/settings-subagent-create-edit-persistence.test.ts`                                           |
 | `SS` | `retired:packages/services/test/subagentsService.test.ts`                                                                              |
 | `SU` | `retired:packages/ui/test/subagentsSection.test.ts`                                                                                    |
 | `TC` | `retired:packages/ui/test/thoughtLevelCycleControlSelectionValue.test.ts`                                                              |
@@ -23,6 +23,28 @@
 | `RM` | `apps/zcode-cli/packages/bootstrap/tests/runtime-model-metadata.test.ts`                                                               |
 
 ## 覆盖清单
+
+### 2026-11-26 编程套餐默认 GLM-5.3-Flash 与「跟随主模型」
+
+产品语义见 [内置 Subagent 模型覆盖](../subagents-built-in-model-overrides.md)「默认行为」。运行结果写在下方，SE-INH / SE-REV 在测试池 Mac 与 Windows 通过（run `rmwxe8bwwbm`，各 2/2）。测试池套件不收录 `manual-review/` 与 `settings/agent/`，该次运行把两个 spec 临时放在 `conversation-session/subagents/` 并补了无请求 fixture，运行后已撤回；提交位置仍在 `manual-review/pending/`，转正时由 promote 工具补 fixture。种子带修订标记后，SB 与 runtime-catalog 回归在两个平台通过（run `rmwxecgpzbp`，各 2/2）。
+
+| ID     | 状态    | 自动化                                                                                                                | 断言                                                                                                                  |
+| ------ | ------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| DFM-01 | covered | `apps/zcode-cli/packages/core/tests/subagent-default-flash-model.test.ts`                                             | 4 个 Coding Plan Provider × GLM-5.4/5.3 × 两个内置 agent：child 用同 Provider 的 Flash 与 catalog 默认档位            |
+| DFM-02 | covered | 同上、`subagent-effective-selection.test.ts`                                                                          | 三方 / Start Plan / 其他 GLM / Flash 自身继承主模型；显式覆盖优先；Flash 不可解析退回继承；Explore 工具面与继承时相同 |
+| DFM-03 | covered | 同上                                                                                                                  | 「跟随主模型」标记：child 用主模型及档位，不调用解析                                                                  |
+| DFM-04 | covered | `apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts`                                    | 缺少修订标记清空内置覆盖并写标记，插件覆盖、禁用列表保留；已有标记不清；跟随主模型列表读取规则                        |
+| SE-INH | covered | `packages/desktop/test/e2e/settings/agent/manual-review/pending/settings-subagent-built-in-inherit-parent.test.ts`    | 设置页三种状态互斥落盘，关闭再打开仍显示                                                                              |
+| SE-REV | covered | `packages/desktop/test/e2e/settings/agent/manual-review/pending/settings-subagent-built-in-defaults-revision.test.ts` | 旧覆盖且无标记启动后显示「默认」，文件写入标记                                                                        |
+
+### 2026-12-04 #441 名称规则提示与保存校验
+
+产品语义见 [Settings subagent list](../settings-subagent-list.md)「Create and edit form」。SE-05 直接写在正式 spec 里（不经 `manual-review/pending`；`e2e:promote` 只处理 `conversation-session/` 与插件域，不适用于本文件）。本次把该 spec 按精确路径加入桌面 E2E CI 正式集合（`ZCODE_E2E_SPEC` 与 `.e2e:formal-spec-changes`，见 [自动 E2E CI](conversation-session-automatic-e2e-ci.md)），并补了无模型请求的 case manifest 与 case-local fixture。macOS 本地默认回放 SE-01～SE-05 两次 5/5 通过：`packages/desktop/.e2e-artifacts/desktop-e2e-20261204040057795-p43359-592d2041ce75881a`、`packages/desktop/.e2e-artifacts/desktop-e2e-20261204041113184-p40224-3e5631251eada106`（后者在补 manifest 后）。Windows CI 尚未运行。
+
+| ID    | 状态    | 自动化 | 断言                                                                                                                                                                  |
+| ----- | ------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SE-05 | covered | `SE`   | 空表单显示规则提示；中文和名称中间的空格实时标红并说明原因；`ab` 提交时报长度，描述、提示词同时标红且不写文件；首尾空格被 trim 后保存；中文、俄文界面显示对应语言文案 |
+| SE-03 | covered | `SE`   | 模型被删后保存按钮可点；提交时显示“Select an available model before saving”，表单不关闭，Markdown 不变                                                                |
 
 ### Todo103 G04-A 接续验收
 
@@ -33,15 +55,16 @@
 
 ### Todo103 G04-B 插件覆盖接续验收
 
-- SE-04（来源 staging `dbb3ec0ce8` 已有正式用例，迁接而非新晋级）：官方 cache 中 judge 可见；
+- SE-04（来源 staging `dbb3ec0ce8` 已有正式用例，迁接而非新晋级）：内置文档插件已不再提供 visual-judge，
+  改用已安装的夹具插件 `e2e-subagent-refresh:reviewer`，其在 Settings 可见，且四个 `<文档插件>:visual-judge` 行不存在；
   行内主动选模写完整 `pluginAgentModelSelectionOverrides` 并取最高档，再改 high 验证不是只重复默认值；
   插件行仍不可进入编辑表单，插件 Markdown 字节不变。Pro `desktop-e2e-20260909-150213-807`
-  SE-02/04 2/2通过；同时覆盖全新缓存的首次进入，不要求用户手动刷新。
+  SE-02/04 2/2通过（迁到夹具插件前的证据，迁移后待重跑）。
 - SU 已退役：内置/插件共用控件及稳定 agentId 保存的独立单测证据不再计入覆盖。
 - SS 已退役，保留 BT 的 CLI 证据；以下原联合范围中的 App 独立断言待补：无安装记录的官方默认发现、安装/禁用/抑制优先、稳定 ID、规范名/别名同覆盖、
   model-only 不继承原 effort、清除回到插件默认、冷加载导入均由实际临时文件测试验收。
 - 不扩大运行中热更新或 remote/replayable 语义；既有 profile 的 Todo99 有效选择入口保持不变。
-- PLM-LC-020：在 SE-04 的 UI 保存证据之外补官方 judge 冷启动请求闭环；父 primary/max、child alternate/high，避免错误继承或默认档位回退蒙混通过。新 pending case 的本地 fixture 与请求证据独立留存，不声称手机或热更新覆盖。
+- PLM-LC-020：在 SE-04 的 UI 保存证据之外补夹具插件 reviewer 的冷启动请求闭环；父 primary/max、child alternate/high，避免错误继承或默认档位回退蒙混通过。新 pending case 的本地 fixture 与请求证据独立留存，不声称手机或热更新覆盖。
 
 ### Todo97 新裁决验收（2026-09-08）
 

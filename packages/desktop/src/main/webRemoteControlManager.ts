@@ -1839,6 +1839,9 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       windowLifecycles.set(windowId, lifecycle);
       const signal = controller.signal;
       const assertActive = () => signal.throwIfAborted();
+      // 账号轮换/切换发生在会话存活期间时，旧身份会话不能继续用；但它不是“未登录”。
+      // 用本标记把两者分开：未登录才展示登录门禁，身份变化只撤销旧会话并按新身份重建。
+      let identityChanged = false;
       try {
         await stopped;
         const readAuthContext = async () => {
@@ -1874,11 +1877,11 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
           const current = await dependencies.getLogin();
           const endpoint = await dependencies.getEndpointUrls?.();
           assertActive();
-          if (
-            !current?.jwt ||
-            current.userId !== login.userId ||
-            (endpoint && endpoint.origin !== endpointOrigin)
-          ) {
+          if (!current?.jwt || !current.userId) {
+            throw new WebRemoteControlV2ConnectionError("auth-required");
+          }
+          if (current.userId !== login.userId || (endpoint && endpoint.origin !== endpointOrigin)) {
+            identityChanged = true;
             throw new WebRemoteControlV2ConnectionError("auth-required");
           }
           return current;
@@ -1991,8 +1994,18 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
                 error.message,
               );
               finish(error);
-              if (failure.reason === "auth-required") requireAuthentication(windowId);
-              else preserveWindowRuntimeFailure(windowId, runtime, "v2-auth-failed", failure);
+              if (failure.reason === "auth-required") {
+                if (identityChanged) {
+                  // 已登录但身份已变（轮换/切换）：撤销旧会话回到 idle，下次按新账号启动。
+                  authRequiredWindows.delete(windowId);
+                  void stopWindowRuntime(windowId, "auth-identity-changed");
+                  dependencies.onStatusChanged?.(windowId, { status: "idle" });
+                } else {
+                  requireAuthentication(windowId);
+                }
+              } else {
+                preserveWindowRuntimeFailure(windowId, runtime, "v2-auth-failed", failure);
+              }
             },
           });
           runtime = {
@@ -2038,7 +2051,14 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
           error instanceof WebRemoteControlV2ConnectionError &&
           error.reason === "auth-required"
         ) {
-          requireAuthentication(windowId);
+          if (identityChanged) {
+            // 启动窗口内账号已切换：撤销旧会话并回到 idle，面板按新身份重新启动。
+            authRequiredWindows.delete(windowId);
+            void stopWindowRuntime(windowId, "auth-identity-changed");
+            dependencies.onStatusChanged?.(windowId, { status: "idle" });
+          } else {
+            requireAuthentication(windowId);
+          }
         }
         throw error;
       }

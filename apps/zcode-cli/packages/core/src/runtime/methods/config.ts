@@ -1,4 +1,6 @@
 import { resolveToolSearchMode } from "../../tool/search/exposure.js";
+import { WAIT_FOR_MCP_SERVERS_TOOL_NAME } from "@zcode/contracts";
+import { isMcpServerWaitOffered } from "./mcp.js";
 import type {
   CollaborationMode,
   ExecutionShellSelection,
@@ -18,7 +20,6 @@ import type {
   ContextBuilder,
 } from "../deps.js";
 import { isInspectablePermissionBroker, projectIdFromDirectory } from "../helpers/index.js";
-import type { ModelRequestAuth } from "../deps.js";
 import {
   deriveChildClientPorts,
   type ChildClientPortsContext,
@@ -52,7 +53,7 @@ export async function setExecutionState(
 
 export function updateConfig(
   this: AgentRuntimeInternal,
-  patch: Pick<AgentRuntimeConfig, "mode" | "planEnabled" | "language" | "outputStyle"> & {
+  patch: Pick<AgentRuntimeConfig, "mode" | "planEnabled" | "outputStyle"> & {
     systemPromptOverrides?: import("../../context/types.js").SystemPromptOverrides;
   },
 ): void {
@@ -62,12 +63,6 @@ export function updateConfig(
     Object.assign(this.config, next);
     if (previous.planEnabled !== next.planEnabled)
       this.needsPlanModeExitReminder = !next.planEnabled;
-  }
-  if (patch.language !== undefined) {
-    this.config.language = patch.language;
-    if (!this.activeTurn) {
-      rebuildContextPrefix(this);
-    }
   }
   if ("outputStyle" in patch) {
     this.config.outputStyle = patch.outputStyle;
@@ -139,48 +134,6 @@ export function setSessionModelSelection(
   this.sessionModelSelection = selection && cloneModelSelection(selection);
 }
 
-/**
- * 最近一次物理模型请求的身份材料（选中的账号、出口代理）。
- *
- * 「使用详情」要按请求展示账号与代理，而这两项只在 host 选号时才知道
- * （ModelRequestAuth 由 host 随 requestAuth 下发），core 只能在 headers 刷新
- * 时把它记下来。
- */
-export function getLastModelRequestAuth(
-  this: AgentRuntimeInternal,
-): ModelRequestAuth | undefined {
-  return this.lastModelRequestAuth;
-}
-
-export function setLastModelRequestAuth(
-  this: AgentRuntimeInternal,
-  auth: ModelRequestAuth | undefined,
-): void {
-  this.lastModelRequestAuth = auth;
-  // 每次新 attempt 都要清掉上一次命中的节点：否则重试到别的池、或这次走直连时，
-  // 记账会把上一次的池名带过来。
-  this.lastResolvedEgress = undefined;
-}
-
-/**
- * adapter 在 fetch 层回报本次真正命中的出口节点。
- *
- * 供应商级轮询是 per-request 选择，host 的 requestAuth 只有候选快照；
- * 记账要写具体节点名，只能靠这个回填。
- */
-export function setLastResolvedEgress(
-  this: AgentRuntimeInternal,
-  egress: { proxyPoolId?: string; proxyDisplayName?: string } | undefined,
-): void {
-  this.lastResolvedEgress = egress;
-}
-
-export function getLastResolvedEgress(
-  this: AgentRuntimeInternal,
-): { proxyPoolId?: string; proxyDisplayName?: string } | undefined {
-  return this.lastResolvedEgress;
-}
-
 export function getProjectId(this: AgentRuntimeInternal): ProjectId {
   // Bash cd 会改变执行 cwd，但 project identity 不能随工具内 cwd 漂移。
   // 受管 worktree 会话按映射回源仓库的路径派生，与项目共用权限记录（docs/git/worktree.md §6.6.3）。
@@ -213,9 +166,7 @@ export function getActiveTurnInfo(this: AgentRuntimeInternal): ActiveTurnInfo | 
 }
 
 export function getTools(this: AgentRuntimeInternal, model?: Model): ModelToolContract[] {
-  if (this.cachedTools === null) {
-    this.cachedTools = filterRuntimeVisibleTools.call(this, this.registry.toContracts());
-  }
+  this.cachedTools ??= filterRuntimeVisibleTools.call(this, this.registry.toContracts());
   return this.cachedTools
     .filter(
       (tool) =>
@@ -224,11 +175,10 @@ export function getTools(this: AgentRuntimeInternal, model?: Model): ModelToolCo
         resolveToolSearchMode(model, this.config.toolSearch?.mode) !== "off",
     )
     .filter((tool) => tool.name !== "WebSearch" || shouldExposeWebSearch.call(this, model))
-    .map((tool) =>
-      projectToolModelContract(tool, this.registry.get(tool.name), {
-        model,
-      }),
-    );
+    .filter(
+      (tool) => tool.name !== WAIT_FOR_MCP_SERVERS_TOOL_NAME || isMcpServerWaitOffered(this, model),
+    )
+    .map((tool) => projectToolModelContract(tool, this.registry.get(tool.name), { model }));
 }
 
 export function invalidateToolCache(this: AgentRuntimeInternal): void {
@@ -371,4 +321,5 @@ function shouldExposeWebSearch(this: AgentRuntimeInternal, model?: Model): boole
   if (!model) return true;
   return model.properties.supportsNativeWebSearch;
 }
+
 import { resolveExecutionState } from "@zcode/shared";

@@ -7,6 +7,7 @@ import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import {
   decodeZCodeBuiltinRelease,
   encodeZCodeBuiltinRelease,
+  retainBundledProviders,
   serializeZCodeBuiltinRelease,
   type ZCodeBuiltinRelease,
 } from "./zcode-builtin-release.js";
@@ -72,14 +73,20 @@ export class NodeZCodeBuiltinProviderConfigSource implements ProviderSource<Prov
       const current = await this.#readAndMaterializeLocked();
       this.#assertNotDisposed();
       if (release.revision < current.revision) return "stale" as const;
-      if (release.revision === current.revision) {
-        if (serializeZCodeBuiltinRelease(release) === serializeZCodeBuiltinRelease(current)) {
+      const bundled = await readBundledReleaseCandidate(this.#bundledFilePath);
+      // 远端 Release 只带官方供应商；fork 自带的 free:* / other:* 需要本地补齐后再落盘，
+      // 否则下一次 read 又会拿到一份缺供应商的 Active。
+      const materialized = bundled.release
+        ? retainBundledProviders(bundled.release, release)
+        : release;
+      if (materialized.revision === current.revision) {
+        if (serializeZCodeBuiltinRelease(materialized) === serializeZCodeBuiltinRelease(current)) {
           return "unchanged" as const;
         }
         throw new Error(`XCode Built-in 相同 revision ${release.revision} 对应不同内容`);
       }
-      await this.#writeActiveLocked(release);
-      this.#observedSignature = signatureOf(release);
+      await this.#writeActiveLocked(materialized);
+      this.#observedSignature = signatureOf(materialized);
       return "updated" as const;
     });
     if (result === "updated" && !this.#disposed) this.#emit("remote-updated");
@@ -108,11 +115,17 @@ export class NodeZCodeBuiltinProviderConfigSource implements ProviderSource<Prov
         : readReleaseCandidate(this.#activeFilePath),
     ]);
     const selected = selectReleaseCandidate(bundled, active);
+    // 读路径也要补齐：线上已经落过一份缺 fork 供应商的远端 Active，必须在下一次读取时
+    // 就地修复，不能等远端 revision 再次变化。
+    const materialized = bundled?.release
+      ? retainBundledProviders(bundled.release, selected)
+      : selected;
     if (this.#activeFilePath !== this.#bundledFilePath) {
       const activeSignature = active?.release ? signatureOf(active.release) : null;
-      if (activeSignature !== signatureOf(selected)) await this.#writeActiveLocked(selected);
+      if (activeSignature !== signatureOf(materialized))
+        await this.#writeActiveLocked(materialized);
     }
-    return selected;
+    return materialized;
   }
 
   async #writeActiveLocked(release: ZCodeBuiltinRelease): Promise<void> {

@@ -17,6 +17,8 @@ export interface BuildZCodeSourceHeadersFromContextOptions {
   platform?: string;
   releaseChannel?: string;
   sourceTitle?: string;
+  /** 全局默认 User-Agent；缺省为官方 `ZCode/<appVersion>`。 */
+  userAgent?: string;
 }
 
 export function normalizeZCodeSourceHeaderValue(value: string | undefined): string | undefined {
@@ -41,11 +43,13 @@ export function buildZCodeSourceHeadersFromContext(
   const platform = normalizeZCodeSourceHeaderValue(options.platform);
   const releaseChannel = normalizeZCodeSourceHeaderValue(options.releaseChannel);
   const sourceTitle = normalizeZCodeSourceHeaderValue(options.sourceTitle) ?? "electron";
+  const userAgent =
+    normalizeZCodeSourceHeaderValue(options.userAgent) ?? `ZCode/${appVersion ?? "unknown"}`;
 
   return {
     ...ZCODE_SOURCE_HEADERS,
     "HTTP-Referer": endpointOrigin,
-    "User-Agent": `ZCode/${appVersion ?? "unknown"}`,
+    "User-Agent": userAgent,
     // 操作系统为 zcode.z.ai（ZCode 平台），线上 HTTP 头必须保持 X-ZCode- 前缀，
     // 服务器据此识别客户端版本并决定资源位下发（含营销投放）。fork 换肤不能改这个头名。
     ...(appVersion ? { "X-ZCode-App-Version": appVersion } : {}),

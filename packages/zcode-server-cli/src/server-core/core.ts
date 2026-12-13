@@ -1,16 +1,20 @@
 import { hostname } from "node:os";
-import { join } from "node:path";
-import { createLegacyServerCredentialCipher } from "@zcode/shared/credential-security";
+import {
+  createLegacyServerCredentialCipher,
+  resolveServerCredentialFile,
+  ZCODE_CREDENTIALS_FILE_ENV,
+} from "@zcode/shared/credential-security";
 import {
   createServerHostServices,
   disposeServiceResourcesAndWait,
   materializeZCodeBuiltinProviderConfig,
   getAppConfigDir,
+  getCredentialsFilePath,
   ZCODE_BUILTIN_PROVIDER_CONFIG_FILE_ENV,
   createTopicResourcePeers,
 } from "@zcode/services/node";
 import { IZCodeAgentService } from "@zcode/services";
-import { ZCODE_APP_VERSION_ENV, ZCODE_VERSION } from "@zcode/shared";
+import { ZCODE_APP_VERSION_ENV, ZCODE_VERSION, type SourceServerRunningTask } from "@zcode/shared";
 import { createCoreHttpServer } from "./http.js";
 import { createIngressToken } from "./ingressToken.js";
 import { installParentDisconnectHandler } from "./parentDisconnect.js";
@@ -39,6 +43,18 @@ export async function runServerCore(generation: number): Promise<void> {
     else parentDisconnected = true;
   });
   const layout = resolveServerLayout(process.env.ZCODE_SERVER_ROOT?.trim());
+  // Bug 原因（ZCT-2120452663971209216）：共享库被同机 Desktop 固定为系统库后，Core 读不到其密钥。
+  // 准备命令此时已创建 Server 自有库；Core 只读该事实，并在任何凭据读写方创建前写入或清除
+  // 进程环境，Core 内的凭据服务、兼容 cipher 和拉起的 Agent 由此指向同一文件。
+  const credentialsFile = await resolveServerCredentialFile({
+    sharedFilePath: layout.sharedCredentialsFile,
+    serverFilePath: layout.serverCredentialsFile,
+  });
+  if (credentialsFile === layout.serverCredentialsFile) {
+    process.env[ZCODE_CREDENTIALS_FILE_ENV] = credentialsFile;
+  } else {
+    delete process.env[ZCODE_CREDENTIALS_FILE_ENV];
+  }
   const topicResourcePeers = createTopicResourcePeers();
   const explicitZCodeBuiltinProviderConfigFilePath =
     process.env[ZCODE_BUILTIN_PROVIDER_CONFIG_FILE_ENV]?.trim();
@@ -63,10 +79,12 @@ export async function runServerCore(generation: number): Promise<void> {
   const legacyUpdateOwner =
     process.env[SERVER_CREDENTIAL_FORMAT_ENV] !== String(SERVER_CREDENTIAL_FORMAT);
   const credentialCipherProvider = legacyUpdateOwner
-    ? await createLegacyServerCredentialCipher({
-        filePath: join(getAppConfigDir(), "credentials.json"),
-      })
+    ? await createLegacyServerCredentialCipher({ filePath: getCredentialsFilePath() })
     : undefined;
+  // 正在进行的受管 worktree 操作会被 Core 停止中断（docs/git/worktree.md §6.4）：与运行中的会话列在
+  // 同一份清单里，远端更新、停止与重启前的确认因此会提示。服务先于 tracker 创建，回调晚绑定。
+  let worktreeActivities: readonly SourceServerRunningTask[] = [];
+  let onWorktreeActivity: () => void = () => {};
   const { services, workspaceIdentityMapper, migrationFailedPathCount } =
     await createServerHostServices({
       sourceServerId,
@@ -74,8 +92,20 @@ export async function runServerCore(generation: number): Promise<void> {
       providerProvisioningTargetEnabled: true,
       credentialCipherProvider,
       topicResourceRelayChannel: (request) => topicResourcePeers.getChannel(request),
+      worktreeActivityReporter: {
+        onDidChangeWorktreeActivities: (activities) => {
+          worktreeActivities = activities.map(({ kind, path }) => ({ kind, path }));
+          onWorktreeActivity();
+        },
+      },
     });
   const taskActivityTracker = createTaskActivityTracker(services.getOptional(IZCodeAgentService));
+  // 修复原因：曾只把 worktree 操作计入运行中数量、没有列入清单。只有 worktree 操作时，更新被拒却提示
+  // "设备未提供任务清单"，停止与重启的确认显示"没有运行中的任务"（§6.4）。数量取清单长度，两者同源。
+  const readRunningTasks = (): SourceServerRunningTask[] => [
+    ...taskActivityTracker.readRunningTasks(),
+    ...worktreeActivities,
+  ];
   const ingressToken = await createIngressToken(layout);
   const http = await createCoreHttpServer(services, {
     serverId: sourceServerId,
@@ -108,41 +138,31 @@ export async function runServerCore(generation: number): Promise<void> {
     generation,
   });
   let shutdownStarted = false;
-  let lastRunningTaskCount = taskActivityTracker.readRunningTaskCount();
-  const activitySubscription = taskActivityTracker.onDidChangeRunningTaskCount(
-    (runningTaskCount) => {
-      lastRunningTaskCount = runningTaskCount;
-      void send({
-        type: "task-activity",
-        runningTasks: taskActivityTracker.readRunningTasks(),
-        runningTaskCount,
-      });
-    },
-  );
+  let lastRunningTaskCount = readRunningTasks().length;
+  // 会话数量或 worktree 操作清单变化时发送（两处来源都只在变化时触发）。
+  const publishActivity = () => {
+    const runningTasks = readRunningTasks();
+    lastRunningTaskCount = runningTasks.length;
+    void send({ type: "task-activity", runningTasks, runningTaskCount: runningTasks.length });
+  };
+  onWorktreeActivity = publishActivity;
+  const activitySubscription = taskActivityTracker.onDidChangeRunningTaskCount(publishActivity);
   let heartbeatInFlight: Promise<void> | undefined;
   const heartbeat = setInterval(() => {
     if (heartbeatInFlight) return;
-    heartbeatInFlight = Promise.resolve(taskActivityTracker.readRunningTaskCount())
-      .then((runningTaskCount) => {
+    heartbeatInFlight = Promise.resolve(readRunningTasks())
+      .then((runningTasks) => {
+        const runningTaskCount = runningTasks.length;
         if (runningTaskCount !== lastRunningTaskCount) {
           lastRunningTaskCount = runningTaskCount;
-          void send({
-            type: "task-activity",
-            runningTasks: taskActivityTracker.readRunningTasks(),
-            runningTaskCount,
-          });
+          void send({ type: "task-activity", runningTasks, runningTaskCount });
         }
-        void send({
-          type: "heartbeat",
-          runningTasks: taskActivityTracker.readRunningTasks(),
-          at: Date.now(),
-          runningTaskCount,
-        });
+        void send({ type: "heartbeat", runningTasks, at: Date.now(), runningTaskCount });
       })
       .catch(() => {
         void send({
           type: "heartbeat",
-          runningTasks: taskActivityTracker.readRunningTasks(),
+          runningTasks: readRunningTasks(),
           at: Date.now(),
           runningTaskCount: lastRunningTaskCount,
         });

@@ -3,6 +3,7 @@
 import {
   BUILTIN_MODEL_PROVIDER_IDS,
   resolveOffPeakProviderId,
+  resolveOfficialSourceUserAgent,
   buildRuntimeZCodeApiUrl,
   type OffPeakCodingPlanKind,
   type OffPeakCodingPlanSupport,
@@ -254,7 +255,13 @@ export function buildOffPeakPlanIdentityHeaders(
 export function buildOffPeakRequestAuth(params: {
   credentials: OffPeakCredentialSnapshot;
   ticketId: string;
-}): { apiKey: string; headers: Record<string, string>; accountScope?: string } {
+}): {
+  apiKey: string;
+  headers: Record<string, string>;
+  accountScope?: string;
+  /** XCode fork：官方 UA（官方平台最新版本）；闲时网关属于官方网关，agent 采用它。 */
+  sourceUserAgent: string;
+} {
   return {
     // Anthropic 兼容客户端会发送 x-api-key；服务端仍以 Authorization 与计划 Key 裁决。
     apiKey: params.credentials.jwt,
@@ -265,6 +272,8 @@ export function buildOffPeakRequestAuth(params: {
       "X-Off-Peak-Ticket-ID": params.ticketId,
       ...buildOffPeakPlanIdentityHeaders(params.credentials),
     },
+    // 派发时先带一份；有逐 attempt 刷新的请求会用刷新结果里的最新值覆盖它。
+    sourceUserAgent: resolveOfficialSourceUserAgent(),
   };
 }
 

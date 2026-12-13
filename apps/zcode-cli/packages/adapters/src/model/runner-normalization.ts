@@ -87,7 +87,13 @@ export function orderGeneratedContent(
     if (type === "reasoning" && typeof record?.text === "string") {
       reasoningIndices.push(nextBlockIndex++);
     } else if (type === "text" && typeof record?.text === "string") {
-      textBlocks.push({ type: "text", text: record.text, blockIndex: nextBlockIndex++ });
+      const providerReplay = extractProviderReplay(record.providerMetadata);
+      textBlocks.push({
+        type: "text",
+        text: record.text,
+        blockIndex: nextBlockIndex++,
+        ...(providerReplay ? { providerReplay } : {}),
+      });
     } else if (type === "tool-call") {
       const toolCallId = stringProperty(record, "toolCallId");
       if (toolCallId) toolIndices.set(toolCallId, nextBlockIndex);
@@ -116,24 +122,37 @@ export function toModelStreamEvent(chunk: TextStreamPart<ToolSet>): ModelStreamE
         type: "start",
       };
 
-    case "text-start":
+    // 流式下 Gemini 把文字 thoughtSignature 放在 text-start / text-delta 上（text-end 不带），
+    // 非流式结果放在文字 part 上；两处都只取需要回放的数据（google 签名、mmsp fidelity），
+    // 其他 Provider 的事件保持原样。
+    case "text-start": {
+      const providerReplay = extractProviderReplay(chunk.providerMetadata);
       return {
         type: "text_start",
         id: chunk.id,
+        ...(providerReplay ? { providerReplay } : {}),
       };
+    }
 
-    case "text-delta":
+    case "text-delta": {
+      const providerReplay = extractProviderReplay(chunk.providerMetadata);
       return {
         type: "text_delta",
         id: chunk.id,
         text: chunk.text,
+        ...(providerReplay ? { providerReplay } : {}),
       };
+    }
 
-    case "text-end":
+    case "text-end": {
+      // 只带需要回放的数据；其他 Provider 的事件保持原样（google-gemini-protocols.md §4）。
+      const providerReplay = extractProviderReplay(chunk.providerMetadata);
       return {
         type: "text_end",
         id: chunk.id,
+        ...(providerReplay ? { providerReplay } : {}),
       };
+    }
 
     case "reasoning-start":
       return {
@@ -187,6 +206,7 @@ export function toModelStreamEvent(chunk: TextStreamPart<ToolSet>): ModelStreamE
       };
 
     case "tool-call": {
+      const providerReplay = extractProviderReplay(chunk.providerMetadata);
       return {
         type: "tool_call",
         toolCall: {
@@ -197,6 +217,9 @@ export function toModelStreamEvent(chunk: TextStreamPart<ToolSet>): ModelStreamE
           // 执行参数只取 AI SDK final tool-call，避免从展示用 delta 猜测输入，
           // 也避免 stream/model-io 多次解析并重复告警。
           input: chunk.input,
+          // Gemini 当前轮 functionCall 缺签名会被 400；MMSP 的 tool_call.done 也带 fidelity。
+          // 两者都必须随调用保存并在下一轮回放。
+          ...(providerReplay ? { providerReplay } : {}),
         },
       };
     }
@@ -259,8 +282,10 @@ export function normalizeToolCalls(
       input?: unknown;
       args?: unknown;
       providerExecuted?: boolean;
+      providerMetadata?: unknown;
     };
     const id = value.toolCallId ?? value.id ?? crypto.randomUUID();
+    const providerReplay = extractProviderReplay(value.providerMetadata);
     const name = normalizeModelToolName(value.toolName ?? value.name, {
       providerExecuted: value.providerExecuted,
       source: "generateText",
@@ -279,6 +304,7 @@ export function normalizeToolCalls(
         source: "generateText",
         toolName: name,
       }),
+      ...(providerReplay ? { providerReplay } : {}),
     };
   });
 }
@@ -372,4 +398,84 @@ function buildFinishProviderMetadata(
   };
 
   return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+/**
+ * Gemini 签名回放（docs/design/v2/model/google-gemini-protocols.md §4）。
+ *
+ * 根因：Gemini generateContent 把 thoughtSignature 挂在 functionCall / 文字 part 上，当前轮 functionCall
+ * 缺签名会被 400 拒绝（2026-12-01 实测）；Interactions 把 signature 挂在 thought / function_call step 上。
+ * AI SDK 只负责放进 providerMetadata.google、再从 providerOptions.google 读回，中间的保存由我们负责。
+ *
+ * 只搬运 google 命名空间里的两个签名字段：其他 Provider 的 metadata（例如 Responses 的 itemId）
+ * 若一起回放，会改变已有协议的请求。
+ */
+const GOOGLE_NAMESPACE = "google";
+const GOOGLE_SIGNATURE_KEYS = ["thoughtSignature", "signature"] as const;
+
+export type GoogleProviderReplay = { readonly google: Readonly<Record<string, string>> };
+
+/** 从 AI SDK part 的 providerMetadata 中取出需要回放的 Google 签名；没有时返回 undefined。 */
+export function extractGoogleProviderReplay(
+  providerMetadata: unknown,
+): GoogleProviderReplay | undefined {
+  const google = isRecord(providerMetadata) ? providerMetadata[GOOGLE_NAMESPACE] : undefined;
+  if (!isRecord(google)) return undefined;
+  const signatures: Record<string, string> = {};
+  for (const key of GOOGLE_SIGNATURE_KEYS) {
+    const value = google[key];
+    if (typeof value === "string" && value.length > 0) signatures[key] = value;
+  }
+  return Object.keys(signatures).length > 0 ? { google: signatures } : undefined;
+}
+
+/** 回放数据或推理 providerOptions 中是否含 Google 签名；用于跨模型清理。 */
+export function hasGoogleSignature(providerOptions: unknown): boolean {
+  return extractGoogleProviderReplay(providerOptions) !== undefined;
+}
+
+const MMSP_NAMESPACE = "mmsp";
+
+/**
+ * MMSP 的 fidelity（加密思考、Gemini 文字签名等）对客户端不透明：整个对象原样搬运，
+ * 下一轮请求再交还给网关。不是带键的对象时视为没有。
+ */
+export function extractMmspProviderReplay(
+  providerMetadata: unknown,
+): { readonly mmsp: { readonly fidelity: Record<string, unknown> } } | undefined {
+  const mmsp = isRecord(providerMetadata) ? providerMetadata[MMSP_NAMESPACE] : undefined;
+  const fidelity = isRecord(mmsp) ? mmsp.fidelity : undefined;
+  if (!isRecord(fidelity) || Object.keys(fidelity).length === 0) return undefined;
+  return { mmsp: { fidelity } };
+}
+
+/**
+ * 文字块与工具调用上要随历史保存、下一轮回放的数据（Google 签名、MMSP fidelity）。
+ * 没有可回放的内容时返回 undefined，已有协议的事件、存储内容与基线保持不变。
+ */
+export function extractProviderReplay(
+  providerMetadata: unknown,
+):
+  | GoogleProviderReplay
+  | { readonly mmsp: { readonly fidelity: Record<string, unknown> } }
+  | undefined {
+  const google = extractGoogleProviderReplay(providerMetadata);
+  const mmsp = extractMmspProviderReplay(providerMetadata);
+  if (google === undefined) return mmsp;
+  if (mmsp === undefined) return google;
+  return { ...google, ...mmsp };
+}
+
+/** 删除 providerOptions 中的 Google 签名字段；其余命名空间与字段保持原样。 */
+export function withoutGoogleSignature(
+  providerOptions: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const google = providerOptions[GOOGLE_NAMESPACE];
+  if (!isRecord(google)) return providerOptions;
+  const rest = { ...google };
+  for (const key of GOOGLE_SIGNATURE_KEYS) delete rest[key];
+  const next: Record<string, unknown> = { ...providerOptions };
+  if (Object.keys(rest).length > 0) next[GOOGLE_NAMESPACE] = rest;
+  else delete next[GOOGLE_NAMESPACE];
+  return Object.keys(next).length > 0 ? next : undefined;
 }

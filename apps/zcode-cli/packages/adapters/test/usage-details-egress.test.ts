@@ -1,8 +1,13 @@
 import { DatabaseSync } from "node:sqlite";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import type { SessionId } from "@zcode/contracts";
 
 import { queryModelUsageDetails } from "../src/storage/session-store/repositories/usage-details.js";
+import { createSqliteSessionStore } from "../src/storage/session-store/sqlite-session-store.js";
 
 /**
  * provider_metadata_json 是 TEXT 列；SQLite 读出来是字符串。
@@ -118,6 +123,39 @@ describe("使用详情读取账号与出口代理", () => {
     db.close();
   });
 
+  it.each(["pool", "direct", "inherit"] as const)("只投影已回报的出口路由 %s", async (proxyRoute) => {
+    const db = createDb();
+    try {
+      insertUsage(db, JSON.stringify({ proxyRoute }));
+      expect((await readRow(db))?.proxyRoute).toBe(proxyRoute);
+    } finally {
+      db.close();
+    }
+  });
+
+  it.each([undefined, null, "unknown", "POOL", " direct ", "", 1, {}, []])(
+    "缺失或非法出口路由保持未知：%j",
+    async (proxyRoute) => {
+      const db = createDb();
+      try {
+        insertUsage(db, JSON.stringify({ proxyRoute }));
+        expect(await readRow(db)).not.toHaveProperty("proxyRoute");
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it.each([undefined, "pool"] as const)("保留旧记录和池路由的代理名称：%s", async (proxyRoute) => {
+    const db = createDb();
+    try {
+      insertUsage(db, JSON.stringify({ proxyRoute, proxyPoolId: "pool-example", proxyDisplayName: "Example pool" }));
+      expect(await readRow(db)).toMatchObject({ proxyPoolId: "pool-example", proxyDisplayName: "Example pool" });
+    } finally {
+      db.close();
+    }
+  });
+
   it("没有元数据时保持缺省", async () => {
     const db = createDb();
     insertUsage(db, null);
@@ -163,4 +201,115 @@ describe("使用详情读取账号与出口代理", () => {
     db.close();
   });
 
+  it("Key 池供应商：带写入侧标记的行返回本次选中的 Key", async () => {
+    const db = createDb();
+    try {
+      insertUsage(
+        db,
+        JSON.stringify({
+          accountId: "pool-entry-2",
+          accountDisplayName: "2",
+          accountSource: "request",
+          proxyRoute: "pool",
+          proxyPoolId: "pool-hk-206",
+          proxyDisplayName: "HK-206 香港",
+        }),
+        "new-provider-3",
+      );
+      expect(await readRow(db)).toMatchObject({
+        accountId: "pool-entry-2",
+        accountDisplayName: "2",
+        proxyPoolId: "pool-hk-206",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it.each([undefined, "", "stale", "REQUEST", " request", true, 1, {}])(
+    "Key 池供应商：标记不是 request 时仍然不返回账号：%j",
+    async (accountSource) => {
+      const db = createDb();
+      try {
+        insertUsage(
+          db,
+          JSON.stringify({ accountId: "pool-entry-2", accountDisplayName: "2", accountSource }),
+          "new-provider-3",
+        );
+        const row = await readRow(db);
+        expect(row).not.toHaveProperty("accountId");
+        expect(row).not.toHaveProperty("accountDisplayName");
+      } finally {
+        db.close();
+      }
+    },
+  );
+});
+
+describe("真实存储往返", () => {
+  it("Key 池请求的账号、放行标记与出口写进真实库后原样读回", async () => {
+    const root = await mkdtemp(join(tmpdir(), "usage-details-"));
+    const store = await createSqliteSessionStore({ dbPath: join(root, "session.sqlite") });
+    try {
+      // model_usage.session_id 外键指向 session 表，先建一条会话。
+      await store.createSession({
+        id: "sess-real" as SessionId,
+        projectID: "project" as never,
+        slug: "usage-details",
+        directory: root,
+        title: "usage details",
+        version: "test",
+      });
+      const base = {
+        id: "usage-real-1",
+        logicalRequestId: "req-real-1",
+        sessionID: "sess-real" as SessionId,
+        querySource: "main_turn",
+        providerId: "new-provider-3",
+        modelId: "glm-test",
+        status: "completed" as const,
+        startedAt: 1_000,
+      };
+      await store.recordModelUsage({
+        ...base,
+        providerMetadata: {
+          accountId: "pool-entry-1",
+          accountDisplayName: "1",
+          accountSource: "request",
+          proxyRoute: "inherit",
+        },
+      });
+      // 同一逻辑请求换 Key 重试：整份元数据被覆盖，不会留下上一次的 Key。
+      await store.recordModelUsage({
+        ...base,
+        attemptIndex: 1,
+        providerMetadata: {
+          accountId: "pool-entry-2",
+          accountDisplayName: "2",
+          accountSource: "request",
+          proxyRoute: "pool",
+          proxyPoolId: "pool-hk-206",
+          proxyDisplayName: "HK-206 香港",
+        },
+      });
+
+      const result = await store.queryModelUsageDetails({
+        page: 1,
+        pageSize: 20,
+        providerId: "new-provider-3",
+      });
+
+      expect(result.details).toHaveLength(1);
+      expect(result.details[0]).toMatchObject({
+        accountId: "pool-entry-2",
+        accountDisplayName: "2",
+        proxyRoute: "pool",
+        proxyPoolId: "pool-hk-206",
+        proxyDisplayName: "HK-206 香港",
+      });
+    } finally {
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

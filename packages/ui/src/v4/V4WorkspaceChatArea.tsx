@@ -17,6 +17,7 @@ import type {
   OpenSelectionSideChatRequest,
   OpenScopedPlanDetailSideTabRequest,
   OpenScopedWorkflowArtifactSideTabRequest,
+  OpenScopedAttachmentPreviewSideTabRequest,
   OpenScopedWorkflowRunSideTabRequest,
   OpenScopedWorkflowActorSessionSideTabRequest,
   OpenScopedWorkflowRunDirectorySideTabRequest,
@@ -44,7 +45,6 @@ import { WorkbenchSplitDivider } from "@/v4/WorkbenchSplitDivider.js";
 import { type RegisterConversationDropTarget } from "@/v4/composer/conversationDropTarget.js";
 import type {
   ChatSearchResultHighlightRequest,
-  ChatViewSummaryPanelVariant,
   ConversationFindMatchState,
 } from "@/v4/legacyChatViewTypes.js";
 import {
@@ -87,8 +87,6 @@ export interface V4WorkspaceChatAreaProps {
   gitWorktreeReviewSourceId?: GitChangeSourceId | null;
   gitWorktreeChangeSummary?: { added: number; removed: number } | null;
   activeTaskChangeSummary?: ZCodeTaskChangeSummary | null;
-  summaryPanelVariantOverride?: ChatViewSummaryPanelVariant | null;
-  onSummaryPanelVariantOverrideChange?: (variant: ChatViewSummaryPanelVariant | null) => void;
   onRefreshGit?: () => void;
   onOpenGitReview?: (sourceId?: GitChangeSourceId) => void;
   onPaneActiveSessionChange?: (
@@ -109,6 +107,8 @@ export interface V4WorkspaceChatAreaProps {
   onOpenPlanDetail?: (request: OpenScopedPlanDetailSideTabRequest) => void;
   onOpenWorkflowRun?: (request: OpenScopedWorkflowRunSideTabRequest) => void;
   onOpenWorkflowArtifact?: (request: OpenScopedWorkflowArtifactSideTabRequest) => void;
+  /** 附件预览 tab；只在有右侧面板的布局下发（docs/ui/chat-file-attachments.md）。 */
+  onOpenAttachmentPreview?: (request: OpenScopedAttachmentPreviewSideTabRequest) => void;
   onOpenWorkflowRunDirectory?: (request: OpenScopedWorkflowRunDirectorySideTabRequest) => void;
   onOpenWorkflowActorSession?: (request: OpenScopedWorkflowActorSessionSideTabRequest) => void;
   onOpenWorkflowWorkspace?: (request: OpenScopedWorkflowWorkspaceSideTabRequest) => void;
@@ -155,8 +155,6 @@ export function V4WorkspaceChatArea({
   gitWorktreeReviewSourceId,
   gitWorktreeChangeSummary,
   activeTaskChangeSummary,
-  summaryPanelVariantOverride,
-  onSummaryPanelVariantOverrideChange,
   onRefreshGit,
   onOpenGitReview,
   onPaneActiveSessionChange,
@@ -173,6 +171,7 @@ export function V4WorkspaceChatArea({
   onOpenPlanDetail,
   onOpenWorkflowRun,
   onOpenWorkflowArtifact,
+  onOpenAttachmentPreview,
   onOpenWorkflowRunDirectory,
   onOpenWorkflowActorSession,
   onOpenWorkflowWorkspace,
@@ -284,8 +283,6 @@ export function V4WorkspaceChatArea({
       gitWorktreeReviewSourceId,
       gitWorktreeChangeSummary,
       activeTaskChangeSummary: primaryPaneSessionId ? activeTaskChangeSummary : null,
-      summaryPanelVariantOverride,
-      onSummaryPanelVariantOverrideChange,
       onRefreshGit,
       onOpenGitReview,
       onOpenBrowserUrl,
@@ -301,6 +298,7 @@ export function V4WorkspaceChatArea({
       onOpenPlanDetail,
       onOpenWorkflowRun,
       onOpenWorkflowArtifact,
+      onOpenAttachmentPreview,
       onOpenWorkflowRunDirectory,
       onOpenWorkflowActorSession,
       onOpenWorkflowWorkspace,
@@ -332,8 +330,6 @@ export function V4WorkspaceChatArea({
       gitWorktreeReviewSourceId,
       gitWorktreeChangeSummary,
       activeTaskChangeSummary,
-      summaryPanelVariantOverride,
-      onSummaryPanelVariantOverrideChange,
       onRefreshGit,
       onOpenGitReview,
       onOpenBrowserUrl,
@@ -349,6 +345,7 @@ export function V4WorkspaceChatArea({
       onOpenPlanDetail,
       onOpenWorkflowRun,
       onOpenWorkflowArtifact,
+      onOpenAttachmentPreview,
       onOpenWorkflowRunDirectory,
       onOpenWorkflowActorSession,
       onOpenWorkflowWorkspace,

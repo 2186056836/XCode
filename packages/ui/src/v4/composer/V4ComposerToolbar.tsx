@@ -44,6 +44,7 @@ import type {
 } from "@zcode/shared/zcode-protocol-v4";
 import {
   ModelConfigSelect,
+  type ModelConfigSelectGuide,
   type ModelSelectGroup,
   type ModelSelectPersonaSection,
 } from "@/ModelConfigSelect.js";
@@ -77,6 +78,7 @@ import {
   setPendingSettingsUsageCodingPlanIntent,
 } from "@/lib/settingsNavigation.js";
 import { useTabStore } from "@/store/TabStoreProvider.js";
+import { isSettingsTab } from "@/store/tabStore.js";
 import type { ModelSelectionView } from "@zcode/services";
 import type {
   ModelSelectionState,
@@ -455,6 +457,8 @@ export interface V4ComposerToolbarProps {
     sourceModel: ModelSelectionSource | null,
   ) => Promise<void> | void;
   onSendCompressionCommand?: (command: string) => void;
+  /** 模型按钮上的一次性引导气泡；设置页覆盖工作区时不显示。 */
+  modelGuide?: ModelConfigSelectGuide | null;
 }
 
 /** fork（godmode）：输入混淆档位；inherit = 跟随全局（默认选项）。 */
@@ -534,6 +538,7 @@ function V4ComposerModelControlsImpl({
   onSelectDraftObfuscation,
   onSendCompressionCommand,
   onRecoverCustomModelSelection,
+  modelGuide = null,
 }: V4ComposerToolbarProps) {
   const { intl, locale } = useZCodeIntl();
   const { openCodingPlanUpgrade } = useCodingPlanUpgradeDialog();
@@ -550,7 +555,7 @@ function V4ComposerModelControlsImpl({
   const providerSourcesLoading = providerSettingsRead.state.status !== "ready";
   // 配置面存活服务读（过渡归宿 = 配置面 v4 化）：连接方式选中键喂 BigModel Team Plan 门控豁免。
   const baseServices = useBaseWorkspaceServices();
-  const { settings: sharedSettings } = useSettings({
+  const { settings: sharedSettings, refresh: refreshSharedSettingsSnapshot } = useSettings({
     services: baseServices,
   });
   const { zcodeAgentService } = useServices();
@@ -775,6 +780,10 @@ function V4ComposerModelControlsImpl({
     suppressProviderFingerprintAutoRefresh: true,
   });
   const openSettingsTab = useTabStore((state) => state.openSettingsTab);
+  // 气泡 Portal 位于 body，工作区的 opacity/inert 隐藏不了它；必须跟随设置标签的可见性。
+  const isWorkspaceVisible = useTabStore(
+    (state) => !state.tabs.some((tab) => tab.id === state.activeTabId && isSettingsTab(tab)),
+  );
   const modelTriggerRef = useRef<HTMLSpanElement | null>(null);
   const thoughtTriggerRef = useRef<HTMLSpanElement | null>(null);
   // Ctrl+M 热键：递增 openRequestKey 请求 ModelConfigSelect 打开菜单（旧 handleOpenModelMenuShortcut 语义）。
@@ -791,9 +800,15 @@ function V4ComposerModelControlsImpl({
   }, []);
   const handleModelPickerOpenChange = useCallback(
     (open: boolean) => {
+      // 打开面板即拉最新设置快照：agent（ModelJailbreak 工具）或旧窗口写的
+      // customPersonaTemplates / customSystemMessages 不会触发 renderer 的
+      // SettingsChanged 广播（该广播只覆盖快捷键/回复语言/自动更新），缓存不刷的
+      // 表现是「新任务草稿里看不到新建的自定义人设」。打开时强制刷新一次，
+      // 面板内人设/PreFill/身份相关条目永远读真值。
+      if (open) void refreshSharedSettingsSnapshot();
       onConfigPickerOpenChange("model", open);
     },
-    [onConfigPickerOpenChange],
+    [onConfigPickerOpenChange, refreshSharedSettingsSnapshot],
   );
   const handleThoughtPickerOpenChange = useCallback(
     (open: boolean) => {
@@ -1743,6 +1758,7 @@ function V4ComposerModelControlsImpl({
       modelsLabel: intl.formatMessage({ id: "chat.toolbar.combined.models" }),
       effortLabel: intl.formatMessage({ id: "chat.toolbar.combined.effort" }),
       effortShortcutLabel: thoughtShortcutLabel,
+      effortPlaceholderLabel: intl.formatMessage({ id: "chat.toolbar.thoughtLevel.placeholder" }),
       selectModelLabel: intl.formatMessage({ id: "chat.toolbar.combined.selectModel" }),
       levels:
         thoughtOption?.options?.map((entry) => ({
@@ -1919,6 +1935,7 @@ function V4ComposerModelControlsImpl({
               !(modelSelectionState.status === "loading" && modelSelectionState.catalog))
           }
           tooltipTitle={modelTriggerDisplay.fullLabel}
+          guide={isWorkspaceVisible ? modelGuide : null}
           shortcutLabel={modelShortcutLabel}
           triggerRef={modelTriggerRef}
           open={!modelLocked && activeConfigPicker === "model"}

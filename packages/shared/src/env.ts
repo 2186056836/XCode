@@ -41,6 +41,8 @@ export const ZCODE_PRODUCT_FLAVOR = normalizeZCodeProductFlavor(
   ZCODE_ENV,
 );
 export const ZCODE_APP_VERSION_ENV = "ZCODE_APP_VERSION" as const;
+/** 自定义 User-Agent（桌面设置 customUserAgent 下发）；为空时用官方 `ZCode/<版本>`。 */
+export const ZCODE_USER_AGENT_ENV = "ZCODE_USER_AGENT" as const;
 export const ZCODE_BUILD_COMMIT_ID_ENV = "ZCODE_BUILD_COMMIT_ID" as const;
 /**
  * Desktop 启动 Agent 子进程时写入的当前界面语言（BCP-47），供 Agent 模型请求的 X-Client-Language。

@@ -7,7 +7,7 @@
 //   prompts/default-prefill.md → 默认 PreFill（无 frontmatter）
 //
 // 生成物入库，构建与运行时不解析 md（浏览器侧也 import 生成的模块）。
-// 改提示词后执行：pnpm --filter @zcode/shared generate:prompts
+// 改提示词后在仓库根目录执行：node packages/shared/scripts/generate-godmode-templates.mjs
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

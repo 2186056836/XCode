@@ -86,6 +86,7 @@ import {
   SURVIVOR_ID,
   seedFailedForkRace,
 } from "../../adapters/tests/fixtures/session-transaction-race.js";
+import { answerReplyLanguageRequest } from "./helpers/fake-host-requests.js";
 
 // ── gateway 单元层（stub host，模式对齐 v4-gateway.test.ts）──────────────────
 
@@ -894,6 +895,7 @@ async function saveAssistantTextMessage(
 
 /** 冷恢复集成用最小 fake app（子集自 zcode-protocol.test.ts createFakeApp）。 */
 interface ColdFakeAppProbe {
+  getWorkflowActivityHistory?: ZCodeApp["getWorkflowActivityHistory"];
   pluginDiscoveryInputs?: boolean[];
   resumeGate?: Promise<void>;
   failResume?: boolean;
@@ -953,6 +955,9 @@ function createColdFakeApp(
   let models = [...baseModels];
 
   return {
+    ...(probe?.getWorkflowActivityHistory
+      ? { getWorkflowActivityHistory: probe.getWorkflowActivityHistory }
+      : {}),
     clearTarget: async () => false,
     close: async () => {
       if (probe?.closeCalls !== undefined) probe.closeCalls += 1;
@@ -1456,7 +1461,8 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
       createZCodeApp: async (options) => {
         const app = await createRegistryBackedTestApp({
           ...options,
-          env: {},
+          // 真实 App 冷恢复会迁移代理配置；测试必须隔离存储，不能触碰开发者目录。
+          env: { ZCODE_STORAGE_DIR: join(tempRoot, "app-storage") },
           skipUserConfig: true,
           providerRegistry: registry,
         });
@@ -1465,6 +1471,7 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
       },
     });
     server.setNotificationSink((message) => {
+      if (answerReplyLanguageRequest(server, message)) return;
       if (!("id" in message)) return;
       if (message.method === zcodeProtocolMethods.sessionRequestRuntimePreferences) {
         void server.handleMessage({
@@ -2141,6 +2148,112 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
         workspaceID: workspaceIdentity,
       });
     } finally {
+      store.close();
+    }
+  });
+
+  it("Windows 旧目录可列出、对账、认领并冷恢复，保持 authority 隔离", async () => {
+    const store = await createSqliteSessionStore({ dbPath: join(tempRoot, "windows-legacy.db") });
+    const identity = "remote:ssh:example.test:22:dev:/C:/work/project" as WorkspaceId;
+    const other = "remote:ssh:other.example.test:22:dev:/C:/work/project" as WorkspaceId;
+    const fixtures = [
+      { id: "old", directory: "/C:/work/project", workspaceID: identity },
+      { id: "new", directory: "C:\\work\\project", workspaceID: identity },
+      { id: "legacy", directory: "/C:/work/project" },
+      { id: "unproven", directory: "/C:/work/project" },
+      { id: "foreign", directory: "/C:/work/project", workspaceID: other },
+      { id: "other-dir", directory: "/D:/work/project", workspaceID: identity },
+    ];
+    for (const [index, fixture] of fixtures.entries()) {
+      await store.createSession({
+        ...fixture,
+        id: `sess_win_${fixture.id}` as SessionId,
+        projectID: "windows-old" as ProjectId,
+        slug: fixture.id,
+        path: fixture.directory,
+        title: fixture.id,
+        version: "test",
+        time: { created: index + 1, updated: index + 1 },
+      });
+    }
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const directories: string[] = [];
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      const server = new ZCodeProtocolAgentServer({
+        createZCodeApp: (options) => {
+          directories.push(options?.runtimeConfig?.workingDirectory ?? "");
+          return createColdFakeApp(options, []);
+        },
+        cwd: "C:\\work\\project",
+        sessionStore: store,
+      });
+      expect(
+        await requestResult(server, {
+          id: "win-reconcile",
+          method: V4_METHODS.sessionsIndexReconcile,
+          params: {
+            workspaceId: identity,
+            sessionIds: [
+              "sess_win_old",
+              "sess_win_new",
+              "sess_win_foreign",
+              "sess_win_other-dir",
+              "sess_win_unproven",
+            ],
+          },
+        }),
+      ).toMatchObject({
+        sessions: [
+          { exists: true },
+          { exists: true },
+          { exists: false },
+          { exists: false },
+          { exists: false },
+        ],
+      });
+      await requestResult(server, {
+        id: "win-index",
+        method: V4_METHODS.conversationSubscribe,
+        params: {
+          topic: sessionsIndexTopic(identity),
+          connectionId: "win-index",
+          clientMode: "desktop-continuous",
+          legacyTaskIds: ["sess_win_legacy", "sess_win_foreign"],
+        },
+      });
+      const frame = sessionsIndexTopicFrameSchema.parse(
+        takeInitialFrameParams(server, "win-index"),
+      );
+      if (frame.payload.kind !== "snapshot") throw new Error("Expected snapshot");
+      expect(frame.payload.snapshot.sessions.map((session) => session.sessionId)).toEqual([
+        "sess_win_legacy",
+        "sess_win_new",
+        "sess_win_old",
+      ]);
+      expect(
+        (await store.getSession("sess_win_unproven" as SessionId))?.workspaceID,
+      ).toBeUndefined();
+      expect((await store.getSession("sess_win_foreign" as SessionId))?.workspaceID).toBe(other);
+      await requestResult(server, {
+        id: "win-resume",
+        method: V4_METHODS.conversationSubscribe,
+        params: {
+          topic: conversationTopic("sess_win_old"),
+          connectionId: "win-resume",
+          clientMode: "desktop-continuous",
+        },
+      });
+      expect(directories).toEqual(["C:\\work\\project"]);
+      expect(await store.getSession("sess_win_old" as SessionId)).toMatchObject({
+        directory: "C:\\work\\project",
+        path: "C:\\work\\project",
+        title: "old",
+        workspaceID: identity,
+        time: { created: 1, updated: 1 },
+      });
+    } finally {
+      Object.defineProperty(process, "platform", originalPlatform);
       store.close();
     }
   });
@@ -3198,96 +3311,123 @@ describe("v4 冷恢复（集成：真 sqlite + server + binder）", () => {
     }
   });
 
-  it("historyFirst 在真实持久库读出正文后才启动 runtime，失败清理且重试保留正文", async () => {
-    const dbPath = join(tempRoot, "history-first.db");
-    await seedPersistedSession(dbPath);
-    const gate = deferred();
-    const probe: ColdFakeAppProbe = {
-      readTodosCalls: 0,
-      resumeCalls: 0,
-      closeCalls: 0,
-      resumeGate: gate.promise,
-      failResume: true,
-    };
-    const apps: ZCodeAppOptions[] = [];
-    // 存储迁移已异步化；新增历史用例必须等待夹具就绪，不能解构尚未完成的 Promise。
-    const { server, store } = await bootRestartedServer(dbPath, [], probe, apps);
-    const originalTime = (await store.getSession(SESSION_ID))?.time;
-    const messages = vi.spyOn(store, "messages");
-    let observed: ConversationSnapshot | undefined;
-    server.setNotificationSink((message) => {
-      if (
-        "id" in message &&
-        message.method === zcodeProtocolMethods.sessionRequestRuntimePreferences
-      ) {
-        void server.handleMessage({
-          id: message.id,
-          result: { nativeSearchEnhancementsEnabled: false, memoryEnabled: false },
-        });
-        return;
-      }
-      if (message.method !== V4_NOTIFICATIONS.conversationFrame) return;
-      const wire = routedTopicWireFrameSchema.parse(message.params);
-      if (wire.kind === "complete" && wire.topic === conversationTopic(SESSION_ID)) {
-        const frame = conversationTopicFrameSchema.parse(wire.frame);
-        if (frame.payload.kind === "snapshot") observed = frame.payload.snapshot;
-        else if (observed)
-          observed = {
-            ...applyConversationDeltas(observed, frame.payload.deltas),
-            seq: frame.toSeq,
-          };
-      }
-    });
-    const latest = () => observed;
-    const subscribe = async (id: string, retryInitialization?: string) => {
-      await requestResult(server, {
-        id,
-        method: V4_METHODS.conversationSubscribe,
-        params: {
-          topic: conversationTopic(SESSION_ID),
-          connectionId: "history-first",
-          clientMode: "desktop-continuous",
-          historyFirst: true,
-          ...(retryInitialization ? { retryInitialization } : {}),
-        },
+  it.each(["desktop-continuous", "web-remote-replayable"] as const)(
+    "historyFirst 在真实持久库读出正文后才启动 runtime，失败清理且重试保留正文 (%s)",
+    async (clientMode) => {
+      const dbPath = join(tempRoot, "history-first.db");
+      await seedPersistedSession(dbPath);
+      const gate = deferred();
+      const probe: ColdFakeAppProbe = {
+        readTodosCalls: 0,
+        resumeCalls: 0,
+        closeCalls: 0,
+        resumeGate: gate.promise,
+        failResume: true,
+      };
+      const apps: ZCodeAppOptions[] = [];
+      // 存储迁移已异步化；新增历史用例必须等待夹具就绪，不能解构尚未完成的 Promise。
+      const { server, store } = await bootRestartedServer(dbPath, [], probe, apps);
+      const journal = store.workflowJournalStore();
+      journal.createRun({
+        runId: "history-success",
+        parentSessionId: SESSION_ID,
+        cwd: WORKSPACE_PATH,
+        scriptText: "return 1",
+        scriptHash: "test-hash",
+        caps: { maxConcurrency: 1 },
+        spentTokens: 0,
+        status: "completed",
       });
-      const frame = conversationTopicFrameSchema.parse(takeInitialFrameParams(server, id));
-      if (frame.payload.kind !== "snapshot") throw new Error("missing snapshot");
-      observed = frame.payload.snapshot;
-      return frame.payload.snapshot;
-    };
-    try {
-      const initial = await subscribe("first");
-      expect(probe.resumeCalls).toBe(0);
-      expect(initial.runtimeInitialization?.status).toBe("initializing");
-      expect(JSON.stringify(initial.rows)).toContain("历史回答二");
-      expect(JSON.stringify(initial.rows)).toContain("历史工具输出");
-      await vi.waitFor(() => expect(probe.resumeCalls).toBe(1));
-      gate.resolve();
-      await vi.waitFor(() => expect(latest()?.runtimeInitialization?.status).toBe("failed"));
-      expect(probe.closeCalls).toBe(1);
-      expect(messages.mock.calls.filter(([input]) => input.sessionID === SESSION_ID)).toHaveLength(
-        1,
-      );
-      const failed = latest()!;
-      const reconnect = await subscribe("reconnect");
-      expect(reconnect.runtimeInitialization?.status).toBe("failed");
-      expect(apps).toHaveLength(1);
-      probe.failResume = false;
-      await subscribe("retry", failed.runtimeInitialization!.attemptId);
-      await vi.waitFor(() => expect(latest()?.runtimeInitialization?.status).toBe("ready"));
-      expect(apps).toHaveLength(2);
-      expect(latest()!.seq).toBeGreaterThan(initial.seq);
-      expect(latest()!.rows.totalCount).toBe(initial.rows.totalCount);
-      expect(messages.mock.calls.filter(([input]) => input.sessionID === SESSION_ID)).toHaveLength(
-        2,
-      );
-      expect((await store.getSession(SESSION_ID))?.time).toEqual(originalTime);
-    } finally {
-      gate.resolve();
-      store.close();
-    }
-  });
+      probe.getWorkflowActivityHistory = async () =>
+        (
+          journal as typeof journal & {
+            getActivityHistory(
+              id: string,
+            ): Awaited<ReturnType<NonNullable<ZCodeApp["getWorkflowActivityHistory"]>>>;
+          }
+        ).getActivityHistory(SESSION_ID);
+      const originalTime = (await store.getSession(SESSION_ID))?.time;
+      const messages = vi.spyOn(store, "messages");
+      let observed: ConversationSnapshot | undefined;
+      server.setNotificationSink((message) => {
+        if (
+          "id" in message &&
+          message.method === zcodeProtocolMethods.sessionRequestRuntimePreferences
+        ) {
+          void server.handleMessage({
+            id: message.id,
+            result: { nativeSearchEnhancementsEnabled: false, memoryEnabled: false },
+          });
+          return;
+        }
+        if (message.method !== V4_NOTIFICATIONS.conversationFrame) return;
+        const wire = routedTopicWireFrameSchema.parse(message.params);
+        if (wire.kind === "complete" && wire.topic === conversationTopic(SESSION_ID)) {
+          const frame = conversationTopicFrameSchema.parse(wire.frame);
+          if (frame.payload.kind === "snapshot") observed = frame.payload.snapshot;
+          else if (observed)
+            observed = {
+              ...applyConversationDeltas(observed, frame.payload.deltas),
+              seq: frame.toSeq,
+            };
+        }
+      });
+      const latest = () => observed;
+      const subscribe = async (id: string, retryInitialization?: string) => {
+        await requestResult(server, {
+          id,
+          method: V4_METHODS.conversationSubscribe,
+          params: {
+            topic: conversationTopic(SESSION_ID),
+            connectionId: "history-first",
+            clientMode,
+            historyFirst: true,
+            ...(retryInitialization ? { retryInitialization } : {}),
+          },
+        });
+        const frame = conversationTopicFrameSchema.parse(takeInitialFrameParams(server, id));
+        if (frame.payload.kind !== "snapshot") throw new Error("missing snapshot");
+        observed = frame.payload.snapshot;
+        return frame.payload.snapshot;
+      };
+      try {
+        const initial = await subscribe("first");
+        expect(initial.completedActivityCount).toBeNull();
+        expect(probe.resumeCalls).toBe(0);
+        expect(initial.runtimeInitialization?.status).toBe("initializing");
+        expect(JSON.stringify(initial.rows)).toContain("历史回答二");
+        expect(JSON.stringify(initial.rows)).toContain("历史工具输出");
+        await vi.waitFor(() => expect(probe.resumeCalls).toBe(1));
+        gate.resolve();
+        await vi.waitFor(() => expect(latest()?.runtimeInitialization?.status).toBe("failed"));
+        expect(probe.closeCalls).toBe(1);
+        expect(
+          messages.mock.calls.filter(([input]) => input.sessionID === SESSION_ID),
+        ).toHaveLength(1);
+        const failed = latest()!;
+        expect(failed.completedActivityCount).toBeNull();
+        expect(JSON.stringify(failed.rows)).toContain("历史回答二");
+        const reconnect = await subscribe("reconnect");
+        expect(reconnect.runtimeInitialization?.status).toBe("failed");
+        expect(reconnect.completedActivityCount).toBeNull();
+        expect(apps).toHaveLength(1);
+        probe.failResume = false;
+        await subscribe("retry", failed.runtimeInitialization!.attemptId);
+        await vi.waitFor(() => expect(latest()?.runtimeInitialization?.status).toBe("ready"));
+        expect(apps).toHaveLength(2);
+        expect(latest()?.completedActivityCount).toBe(1);
+        expect(latest()!.seq).toBeGreaterThan(initial.seq);
+        expect(latest()!.rows.totalCount).toBe(initial.rows.totalCount);
+        expect(
+          messages.mock.calls.filter(([input]) => input.sessionID === SESSION_ID),
+        ).toHaveLength(2);
+        expect((await store.getSession(SESSION_ID))?.time).toEqual(originalTime);
+      } finally {
+        gate.resolve();
+        store.close();
+      }
+    },
+  );
 
   it("V4 冷订阅只激活 runtime 并复用一次持久物化，legacy resume 仍返回完整 snapshot", async () => {
     const dbPath = join(tempRoot, "sessions.db");

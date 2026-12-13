@@ -15,6 +15,7 @@ import {
   clickTestIdByDom,
   DEFAULT_WORKSPACE,
   getE2EAppDataPaths,
+  pinE2ELocale,
   waitForTestIdByDom,
 } from "#e2e/helpers/desktop-app";
 import {
@@ -445,8 +446,14 @@ async function createMcpInSettings(serverPath: string): Promise<void> {
   await closeSettings();
 }
 
-/** 设置页新建一条 UserPromptSubmit 的 process 钩子：/bin/sh -c 在 workspace 目录追加标记行。 */
+/** 设置页新建一条 UserPromptSubmit 的 process 钩子，在 workspace 目录追加标记行。 */
 async function createHookInSettings(): Promise<void> {
+  const hookPath = join(DEFAULT_WORKSPACE, ".e2e-dsync-18-hook.cjs");
+  // Bug 原因：Windows 没有 /bin/sh；用同一个 Node 脚本验证钩子，避免平台 shell 差异。
+  await writeText(
+    hookPath,
+    'require("node:fs/promises").appendFile(process.argv[2], process.argv[3] + "\\n");\n',
+  );
   await openSettingsSection("hooks");
   await browser.waitUntil(
     () =>
@@ -469,8 +476,8 @@ async function createHookInSettings(): Promise<void> {
     { timeout: 15_000, timeoutMsg: `${CASE_MARKER}: 钩子事件没有选中 UserPromptSubmit` },
   );
   for (const [id, value] of [
-    ["command", "/bin/sh"],
-    ["args", `-c\necho ${HOOK_MARK} >> ${HOOK_LOG}`],
+    ["command", process.execPath],
+    ["args", [hookPath, HOOK_LOG, HOOK_MARK].join("\n")],
   ] as const) {
     const filled = await browser.execute(
       (selector, fieldId, nextValue) => {
@@ -525,14 +532,14 @@ async function createCommandInSettings(): Promise<void> {
 /** 技能没有设置页新建入口（「新建」是开一个让 Agent 写文件的任务），直接写文件。 */
 async function writeSkillFile(homeDir: string): Promise<void> {
   await writeText(
-    join(homeDir, ".zcode", "skills", SKILL_NAME, "SKILL.md"),
+    join(homeDir, ".xcode", "skills", SKILL_NAME, "SKILL.md"),
     `---\nname: ${SKILL_NAME}\ndescription: ${SKILL_DESC} local runtime skill\n---\n\n${SKILL_BODY}\n`,
   );
 }
 
 /** inline 插件没有设置页添加入口，写插件目录并登记到 config.json 的 plugins.dirs。 */
 async function writeInlinePlugin(homeDir: string): Promise<void> {
-  const dir = join(homeDir, ".zcode", "plugins", INLINE_PLUGIN);
+  const dir = join(homeDir, ".xcode", "plugins", INLINE_PLUGIN);
   await writeText(
     join(dir, ".zcode-plugin", "plugin.json"),
     `${JSON.stringify(
@@ -549,7 +556,7 @@ async function writeInlinePlugin(homeDir: string): Promise<void> {
     )}\n`,
   );
   await writeText(join(dir, "server.cjs"), `${mcpServerScript(INLINE_PLUGIN, INLINE_RESULT)}\n`);
-  const configPath = join(homeDir, ".zcode", "cli", "config.json");
+  const configPath = join(homeDir, ".xcode", "cli", "config.json");
   const config = await readFile(configPath, "utf-8")
     .then((text) => JSON.parse(text) as LocalCliConfig)
     .catch((): LocalCliConfig => ({}));
@@ -615,6 +622,8 @@ describe(`${CASE_MARKER}: 本机配置变更在本机会话中的生效时机`, 
     const { homeDir } = getE2EAppDataPaths();
     await rm(HOOK_LOG, { force: true });
     await prepareV4ConversationE2E({ skipProvider: true });
+    // 表单按中文 placeholder 定位；英文 Runner 会在创建配置前失败，须先固定并等待界面语言。
+    await pinE2ELocale("zh-CN");
     await seedCustomOpenAIChatCompletionsProvider({
       modelId: MODEL_ID,
       providerId: PROVIDER_ID,

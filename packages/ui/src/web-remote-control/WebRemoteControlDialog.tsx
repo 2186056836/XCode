@@ -8,7 +8,7 @@ import {
   isSameWebRemoteControlStatus,
   getFailureDescription,
 } from "@/web-remote-control/domain/presentation.js";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { DesktopCommandIds, type BotProvider, type WebRemoteControlStatus } from "@zcode/shared";
 import {
@@ -94,6 +94,7 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
   initialTaskId?: string;
 }) {
   const platform = usePlatform();
+  const hasUser = useZCodeStore((state) => Boolean(state.user));
   const { intl } = useZCodeIntl();
   const [status, setStatus] = useState<WebRemoteControlStatus>({
     status: "idle",
@@ -102,6 +103,19 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [botsDialogOpen, setBotsDialogOpen] = useState(false);
   const [botEntryProvider, setBotEntryProvider] = useState<RemoteControlBotProvider | null>(null);
+  // 账号轮换/切换后管理器会把旧身份会话收成 idle；同一面板内自动按新身份重建一次。
+  const identityRestartRef = useRef(false);
+
+  const startRemoteControl = useCallback(
+    () =>
+      platform.startWebRemoteControl({
+        workspacePath,
+        workspaceIdentity,
+        remoteSessionId,
+        initialTaskId,
+      }),
+    [initialTaskId, platform, remoteSessionId, workspaceIdentity, workspacePath],
+  );
 
   const statusLabel = useMemo(
     () => getStatusLabel(status, intl.formatMessage),
@@ -127,6 +141,7 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
     }
 
     let cancelled = false;
+    identityRestartRef.current = false;
 
     const syncWebRemoteControlStatus = async () => {
       setLoading(true);
@@ -134,24 +149,23 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
       try {
         const currentStatus = await platform.getWebRemoteControlStatus();
         let nextStatus: WebRemoteControlStatus;
+        // 已登录时的 auth-required 只可能是旧身份会话留下的门禁（账号轮换/切换）：
+        // 直接按当前账号重启，不能把已登录用户挡在“需要先登录”。
+        const staleAuthGate = currentStatus.status === "auth-required" && hasUser;
         if (
-          currentStatus.status === "auth-required" ||
-          isSameWebRemoteControlTarget(
-            currentStatus,
-            workspacePath,
-            workspaceIdentity,
-            remoteSessionId,
-          ) ||
-          isReusableWebRemoteControlSession(currentStatus)
+          !staleAuthGate &&
+          (currentStatus.status === "auth-required" ||
+            isSameWebRemoteControlTarget(
+              currentStatus,
+              workspacePath,
+              workspaceIdentity,
+              remoteSessionId,
+            ) ||
+            isReusableWebRemoteControlSession(currentStatus))
         ) {
           nextStatus = currentStatus;
         } else {
-          const startResult = await platform.startWebRemoteControl({
-            workspacePath,
-            workspaceIdentity,
-            remoteSessionId,
-            initialTaskId,
-          });
+          const startResult = await startRemoteControl();
           // 兼容仍可返回 cancelled 的平台实现；当前 Desktop 不再叠加原生确认。
           nextStatus = startResult.status === "cancelled" ? { status: "idle" } : startResult;
         }
@@ -171,8 +185,13 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
         }
       } catch (error) {
         const currentStatus = await platform.getWebRemoteControlStatus().catch(() => null);
-        if (currentStatus?.status === "auth-required") {
+        if (currentStatus?.status === "auth-required" && !hasUser) {
           if (!cancelled) setStatus(currentStatus);
+          return;
+        }
+        // 账号轮换/切换会以 idle 结束旧会话：安静回到未开启态，下一次打开或重试按新身份启动。
+        if (currentStatus?.status === "idle" && hasUser) {
+          if (!cancelled) setStatus({ status: "idle" });
           return;
         }
         const message = error instanceof Error ? error.message : String(error);
@@ -204,7 +223,16 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
     return () => {
       cancelled = true;
     };
-  }, [intl, open, platform, remoteSessionId, workspaceIdentity, workspacePath, initialTaskId]);
+  }, [
+    hasUser,
+    intl,
+    open,
+    remoteSessionId,
+    startRemoteControl,
+    workspaceIdentity,
+    workspacePath,
+    initialTaskId,
+  ]);
 
   useEffect(() => {
     if (!open) {
@@ -220,6 +248,27 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
           return;
         }
 
+        // 账号轮换/切换会撤销旧身份会话并回到 idle（或残留旧身份的 auth-required）；
+        // 面板已登录时按当前账号自动重建一次，不能把用户留在“需要先登录”或没有启动入口的界面。
+        const staleAuthGate = nextStatus.status === "auth-required" && hasUser;
+        if ((nextStatus.status === "idle" || staleAuthGate) && hasUser && !identityRestartRef.current) {
+          identityRestartRef.current = true;
+          try {
+            const restarted = await startRemoteControl();
+            if (!cancelled) {
+              const settled: WebRemoteControlStatus =
+                restarted.status === "cancelled" ? { status: "idle" } : restarted;
+              setStatus((currentStatus) =>
+                isSameWebRemoteControlStatus(currentStatus, settled) ? currentStatus : settled,
+              );
+            }
+          } catch {
+            if (!cancelled) setStatus({ status: "idle" });
+          }
+          return;
+        }
+        if (nextStatus.status !== "idle" && !staleAuthGate) identityRestartRef.current = false;
+
         const shouldApplyStatus =
           isSameWebRemoteControlTarget(
             nextStatus,
@@ -228,7 +277,7 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
             remoteSessionId,
           ) ||
           isReusableWebRemoteControlSession(nextStatus) ||
-          nextStatus.status === "auth-required" ||
+          (!staleAuthGate && nextStatus.status === "auth-required") ||
           nextStatus.status === "idle" ||
           nextStatus.status === "error";
         if (!shouldApplyStatus) {
@@ -253,7 +302,7 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [open, platform, remoteSessionId, workspaceIdentity, workspacePath]);
+  }, [hasUser, open, platform, remoteSessionId, startRemoteControl, workspaceIdentity, workspacePath]);
 
   useEffect(() => {
     if (!status.qrUrl) {

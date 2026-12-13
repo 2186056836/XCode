@@ -9,6 +9,8 @@ type Failover = {
   enabled: boolean;
   statusCodes: number[];
   providerCodes?: string[];
+  /** XCode fork（Key 池）：5xx 与网络类瞬时失败也换号。 */
+  transient?: boolean;
 };
 
 async function makeRetryWithFailover(failover: Failover): Promise<AccountRotationRetry> {
@@ -138,5 +140,65 @@ describe("AccountRotationRetry.claim", () => {
       providerCodes: ["1005"],
     });
     expect(retry.claim(quotaError(), true)).toBe(false);
+  });
+});
+
+/** Host 随 Key 池选号下发的策略（对齐 9router 的状态码规则 + 瞬时失败）。 */
+const KEY_POOL_FAILOVER: Failover = {
+  enabled: true,
+  statusCodes: [429, 401, 402, 403, 404],
+  transient: true,
+};
+
+function httpError(statusCode?: number): APICallError {
+  return new APICallError({
+    message: "upstream error",
+    url: "https://example.test/v1/stream",
+    requestBodyValues: {},
+    ...(statusCode === undefined ? {} : { statusCode }),
+  });
+}
+
+/** 没有 HTTP 状态码的网络类失败：code 挂在 cause 上（undici / Node 的真实形态）。 */
+function networkError(code: string): APICallError {
+  return new APICallError({
+    message: "fetch failed",
+    url: "https://example.test/v1/stream",
+    requestBodyValues: {},
+    cause: Object.assign(new Error("fetch failed"), { code }),
+  });
+}
+
+describe("AccountRotationRetry.claim · Key 池 transient 策略", () => {
+  it.each([500, 502, 503, 504])("5xx（%i）→ 换号", async (statusCode) => {
+    const retry = await makeRetryWithFailover(KEY_POOL_FAILOVER);
+    expect(retry.claim(httpError(statusCode))).toBe(true);
+  });
+
+  it.each(["ECONNRESET", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT", "E_PROXY_CONNECTION_FAILED"])(
+    "没有状态码的网络 / 超时 / 代理类失败（%s）→ 换号",
+    async (code) => {
+      const retry = await makeRetryWithFailover(KEY_POOL_FAILOVER);
+      expect(retry.claim(networkError(code))).toBe(true);
+    },
+  );
+
+  it("没有状态码的流内协议错误 → 不换号（请求自身的问题，换 Key 只会重演）", async () => {
+    const retry = await makeRetryWithFailover(KEY_POOL_FAILOVER);
+    expect(retry.claim(httpError())).toBe(false);
+  });
+
+  it("凭据类状态码换号，其余 4xx 不换", async () => {
+    for (const statusCode of [401, 402, 403, 404, 429]) {
+      expect((await makeRetryWithFailover(KEY_POOL_FAILOVER)).claim(httpError(statusCode))).toBe(true);
+    }
+    expect((await makeRetryWithFailover(KEY_POOL_FAILOVER)).claim(httpError(400))).toBe(false);
+    expect((await makeRetryWithFailover(KEY_POOL_FAILOVER)).claim(httpError(422))).toBe(false);
+  });
+
+  it("账号族策略（没有 transient）不受影响：5xx 与网络失败都不换号", async () => {
+    const family: Failover = { enabled: true, statusCodes: [], providerCodes: ["1005"] };
+    expect((await makeRetryWithFailover(family)).claim(httpError(503))).toBe(false);
+    expect((await makeRetryWithFailover(family)).claim(networkError("ECONNRESET"))).toBe(false);
   });
 });

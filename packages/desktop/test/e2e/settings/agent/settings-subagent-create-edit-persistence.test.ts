@@ -1,4 +1,4 @@
-import { access, readdir, readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeCustomModelValue, encodeCustomModelValue } from "@zcode/shared";
 import {
@@ -82,10 +82,52 @@ const USER_REMOVED_MODEL = {
   systemPrompt: "Require selecting a model again without restoring its unavailable option.",
   thoughtLevel: "high",
 };
+const USER_NAME_TRIMMED = {
+  description: "Name surrounding whitespace is trimmed",
+  model: ALTERNATE_MODEL,
+  name: "e2e-name-trimmed",
+  systemPrompt: "Save the trimmed name after live validation.",
+};
+// #441：名称规则提示与校验文案按 locale 断言，确认英文、俄文界面不出现中文。
+const FORM_COPY = {
+  "en-US": {
+    newAction: "New",
+    hint: "English letters, digits, and hyphens (-) only, 3–50 characters",
+    characters:
+      "Only English letters, digits, and hyphens (-) are allowed; no spaces, underscores, or other characters",
+  },
+  "zh-CN": {
+    newAction: "新建",
+    hint: "只能用英文字母、数字和连字符（-），3–50 个字符",
+    characters: "不支持中文、空格、下划线等字符，只能用英文字母、数字和连字符（-）",
+  },
+  "ru-RU": {
+    newAction: "Создать",
+    hint: "Только латинские буквы, цифры и дефисы (-), 3–50 символов",
+    characters:
+      "Допускаются только латинские буквы, цифры и дефисы (-); пробелы, подчёркивания и другие символы не поддерживаются",
+  },
+} as const;
+const EN_SUBMIT_COPY = {
+  length: "Length must be between 3 and 50",
+  description: "Description is required",
+  prompt: "System prompt is required",
+  modelUnavailable: "Select an available model before saving",
+} as const;
+type FormLocale = keyof typeof FORM_COPY;
 const USER_AGENT_ROOT = join(resolveE2EStorageRoot(), "agents");
-const PLUGIN_JUDGE_AGENT_NAME = "documents:visual-judge";
-const PLUGIN_JUDGE_AGENT_ID = "plugin:documents@zcode-plugins-official:visual-judge";
-const WORKSPACE_AGENT_ROOT = join(DEFAULT_WORKSPACE, ".zcode", "agents");
+// 内置文档插件已不再提供子代理；插件 subagent 覆盖改用 wdio 种子安装的夹具插件。
+const PLUGIN_AGENT_NAME = "e2e-subagent-refresh:reviewer";
+const PLUGIN_AGENT_ID = "plugin:e2e-subagent-refresh@e2e-fixture:reviewer";
+const PLUGIN_INSTALL_ID = "e2e-subagent-refresh@e2e-fixture";
+// 文档插件自 documents/presentations/spreadsheets 0.2.10、pdf 0.2.11 起移除了 visual-judge。
+const REMOVED_DOCUMENT_JUDGE_AGENT_NAMES = [
+  "documents:visual-judge",
+  "pdf:visual-judge",
+  "presentations:visual-judge",
+  "spreadsheets:visual-judge",
+];
+const WORKSPACE_AGENT_ROOT = join(DEFAULT_WORKSPACE, ".xcode", "agents");
 const SUBAGENT_FORM_SELECTOR = `form:has(input[type="text"]):has(${sel(
   TID_CHAT_MODEL_SELECT_TRIGGER,
 )})`;
@@ -144,33 +186,31 @@ describe("Settings subagent 创建/编辑文件持久化 E2E", () => {
     await createCustomAgent(USER_DEFAULT_UNTOUCHED, USER_AGENT_ROOT);
   });
 
-  it("SE-04: 内置官方插件 subagent 可见并按 agent id 持久化 model/effort 覆盖", async function () {
+  it("SE-04: 插件 subagent 可见并按 agent id 持久化 model/effort 覆盖", async function () {
     this.timeout(CASE_TIMEOUT_MS);
     await selectSubagentScope("user");
-    // 官方插件没有安装记录；真实 CLI seed 后，Settings 也必须发现相同的只读 profile。
-    const judgeRowTestId = testId(TID_SUBAGENT_ROW, PLUGIN_JUDGE_AGENT_NAME);
-    await waitForTestIdByDom(judgeRowTestId, {
+    const pluginRowTestId = testId(TID_SUBAGENT_ROW, PLUGIN_AGENT_NAME);
+    await waitForTestIdByDom(pluginRowTestId, {
       timeout: 30_000,
-      timeoutMsg: "Settings 未列出 documents:visual-judge",
+      timeoutMsg: `Settings 未列出 ${PLUGIN_AGENT_NAME}`,
     });
-    const cacheRoot = join(
-      resolveE2EStorageRoot(),
-      "cli",
-      "plugins",
-      "cache",
-      "zcode-plugins-official",
-      "documents",
-    );
-    const artifacts = await Promise.all(
-      (await readdir(cacheRoot, { withFileTypes: true }))
-        .filter((entry) => entry.isDirectory())
-        .map(async (entry) => {
-          const path = join(cacheRoot, entry.name, "agents", "visual-judge.md");
-          return (await fileExists(path)) ? { path, content: await readFile(path, "utf8") } : null;
-        }),
-    );
-    expect(artifacts.some(Boolean)).toBe(true);
-    const scope = sel(judgeRowTestId);
+    // 等插件行出现后再断言，避免列表尚未加载时「不存在」假通过。
+    for (const name of REMOVED_DOCUMENT_JUDGE_AGENT_NAMES) {
+      expect(await $(sel(testId(TID_SUBAGENT_ROW, name))).isExisting()).toBe(false);
+    }
+    const installed = JSON.parse(
+      await readFile(
+        join(resolveE2EStorageRoot(), "cli", "plugins", "installed_plugins.json"),
+        "utf8",
+      ),
+    ) as { plugins?: Array<{ id?: string; installPath?: string }> };
+    const installPath = installed.plugins?.find(
+      (plugin) => plugin.id === PLUGIN_INSTALL_ID,
+    )?.installPath;
+    if (!installPath) throw new Error(`缺少 ${PLUGIN_INSTALL_ID} 安装记录`);
+    const artifactPath = join(installPath, "agents", "reviewer.md");
+    const artifactContent = await readFile(artifactPath, "utf8");
+    const scope = sel(pluginRowTestId);
     await selectModelInScope(scope, ALTERNATE_MODEL);
     const expectedSelection = {
       providerId: UPSTREAM_ALTERNATE_PROVIDER_ID,
@@ -180,9 +220,7 @@ describe("Settings subagent 创建/编辑文件持久化 E2E", () => {
     await waitForAgentsState(
       (state) =>
         JSON.stringify(
-          (state.pluginAgentModelSelectionOverrides as Record<string, unknown>)?.[
-            PLUGIN_JUDGE_AGENT_ID
-          ],
+          (state.pluginAgentModelSelectionOverrides as Record<string, unknown>)?.[PLUGIN_AGENT_ID],
         ) === JSON.stringify(expectedSelection),
       "插件覆盖未完整保存或未使用新模型最高档",
     );
@@ -192,9 +230,7 @@ describe("Settings subagent 创建/编辑文件持久化 E2E", () => {
     await waitForAgentsState(
       (state) =>
         JSON.stringify(
-          (state.pluginAgentModelSelectionOverrides as Record<string, unknown>)?.[
-            PLUGIN_JUDGE_AGENT_ID
-          ],
+          (state.pluginAgentModelSelectionOverrides as Record<string, unknown>)?.[PLUGIN_AGENT_ID],
         ) === JSON.stringify(expectedSelection),
       "插件 effort 修改未保存",
     );
@@ -203,11 +239,104 @@ describe("Settings subagent 创建/编辑文件持久化 E2E", () => {
     expect(state.pluginAgentThoughtLevelOverrides).toBeUndefined();
     await browser.execute(
       (id) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)?.click(),
-      judgeRowTestId,
+      pluginRowTestId,
     );
     expect(await $(SUBAGENT_FORM_SELECTOR).isExisting()).toBe(false);
-    for (const artifact of artifacts) {
-      if (artifact) expect(await readFile(artifact.path, "utf8")).toBe(artifact.content);
+    // 覆盖只写入 agents-state，不改写插件 Markdown。
+    expect(await readFile(artifactPath, "utf8")).toBe(artifactContent);
+  });
+
+  it("SE-05: 名称规则提示常驻，字符错误实时标红，提交时标出全部问题", async function () {
+    this.timeout(CASE_TIMEOUT_MS);
+    await selectSubagentScope("user");
+    await openNewAgentForm("en-US");
+    const copy = FORM_COPY["en-US"];
+    const form = $(SUBAGENT_FORM_SELECTOR);
+    const [nameInput, descriptionInput] = await form.$$('input[type="text"]');
+    if (!nameInput || !descriptionInput) throw new Error("Subagent 表单缺少名称或描述输入框");
+    const promptInput = form.$("textarea");
+
+    // 空表单：灰色规则说明可见，名称框不标红。
+    await waitForFormText(copy.hint);
+    expect(await nameInput.getAttribute("aria-invalid")).toBe("false");
+
+    // 中文、名称中间的空格：不需要提交，输入后立刻标红并说明原因。
+    for (const invalidName of ["代码审查", "code reviewer"]) {
+      await nameInput.setValue(invalidName);
+      await waitForFormText(copy.characters);
+      expect(await nameInput.getAttribute("aria-invalid")).toBe("true");
+      expect(await formHasText(copy.hint)).toBe(false);
+    }
+
+    // 过短：长度不实时报错，只在提交时报；描述、提示词为空同时标红，且不写文件。
+    await nameInput.setValue("ab");
+    await waitForFormText(copy.hint);
+    expect(await nameInput.getAttribute("aria-invalid")).toBe("false");
+    const submit = form.$('button[type="submit"]');
+    expect(await submit.isEnabled()).toBe(true);
+    await submit.click();
+    await waitForFormText(EN_SUBMIT_COPY.length);
+    await waitForFormText(EN_SUBMIT_COPY.description);
+    await waitForFormText(EN_SUBMIT_COPY.prompt);
+    expect(await nameInput.getAttribute("aria-invalid")).toBe("true");
+    expect(await descriptionInput.getAttribute("aria-invalid")).toBe("true");
+    expect(await promptInput.getAttribute("aria-invalid")).toBe("true");
+    expect(await fileExists(customAgentPath(USER_AGENT_ROOT, "ab"))).toBe(false);
+
+    // 改对后错误由当前值派生立即消失；首尾空格被 trim 后保存，不算错误。
+    await fillCustomAgentForm(USER_NAME_TRIMMED);
+    await nameInput.setValue(`  ${USER_NAME_TRIMMED.name}  `);
+    await waitForFormText(copy.hint);
+    for (const text of [
+      EN_SUBMIT_COPY.length,
+      EN_SUBMIT_COPY.description,
+      EN_SUBMIT_COPY.prompt,
+      copy.characters,
+    ]) {
+      expect(await formHasText(text)).toBe(false);
+    }
+    await saveCustomAgentForm(USER_NAME_TRIMMED.name);
+    await assertCustomAgentArtifact(USER_AGENT_ROOT, USER_NAME_TRIMMED);
+
+    // 中文、俄文界面：规则提示与字符错误使用对应语言文案。
+    for (const locale of ["zh-CN", "ru-RU"] as const) {
+      await setRendererLocale(locale);
+      await openNewAgentForm(locale);
+      await waitForFormText(FORM_COPY[locale].hint);
+      const [localizedNameInput] = await $(SUBAGENT_FORM_SELECTOR).$$('input[type="text"]');
+      if (!localizedNameInput) throw new Error("Subagent 表单缺少名称输入框");
+      await localizedNameInput.setValue("code_reviewer");
+      await waitForFormText(FORM_COPY[locale].characters);
+      await cancelAgentForm();
+    }
+    await setRendererLocale("en-US");
+  });
+
+  // 保留名校验必须和落盘文件名的大小写规则一致：文件名是 name.trim().toLowerCase()，
+  // 所以 Explore / explore / General-Purpose 都要被服务层拒绝，且不能写出 explore.md / general-purpose.md。
+  it("SE-06: 保留名任何大小写都被拒，且不写文件", async function () {
+    this.timeout(CASE_TIMEOUT_MS);
+    await selectSubagentScope("user");
+    for (const reservedName of ["Explore", "explore", "General-Purpose"]) {
+      await openNewAgentForm("en-US");
+      await fillCustomAgentForm({
+        name: reservedName,
+        description: "Reserved names must be rejected in any letter case",
+        model: ALTERNATE_MODEL,
+        systemPrompt: "Reserved names collide with built-in agents once the file name is lowercased.",
+      });
+      await $(SUBAGENT_FORM_SELECTOR).$('button[type="submit"]').click();
+      await browser.waitUntil(
+        () =>
+          browser.execute(() => document.body.innerText.includes("reserved by a built-in agent")),
+        {
+          timeout: 15_000,
+          timeoutMsg: `保留名 ${reservedName} 保存时没有给出保留名报错`,
+        },
+      );
+      expect(await $(SUBAGENT_FORM_SELECTOR).isExisting()).toBe(true);
+      expect(await fileExists(customAgentPath(USER_AGENT_ROOT, reservedName))).toBe(false);
+      await cancelAgentForm();
     }
   });
 
@@ -248,7 +377,13 @@ describe("Settings subagent 创建/编辑文件持久化 E2E", () => {
     expect(await $(sel(testId(TID_CHAT_MODEL_SELECT_ITEM, PRIMARY_MODEL))).isExisting()).toBe(
       false,
     );
-    expect(await form.$('button[type="submit"]').isEnabled()).toBe(false);
+    await browser.keys("Escape");
+    // #441：保存按钮不再因模型失效而禁用；点击后必须说明原因，且不改写 Markdown。
+    const submit = form.$('button[type="submit"]');
+    expect(await submit.isEnabled()).toBe(true);
+    await submit.click();
+    await waitForFormText(EN_SUBMIT_COPY.modelUnavailable);
+    expect(await $(SUBAGENT_FORM_SELECTOR).isExisting()).toBe(true);
     expect(await readFile(artifactPath, "utf8")).toBe(artifactBeforeDelete);
   });
 });
@@ -377,7 +512,17 @@ async function createCustomAgent(
   root: string,
   displayedThoughtLevel?: string,
 ) {
-  const newButton = $('button[aria-label="New"]');
+  await openNewAgentForm("en-US");
+  await fillCustomAgentForm(fixture);
+  if (displayedThoughtLevel) {
+    await assertDisplayedThoughtLevel(SUBAGENT_FORM_SELECTOR, displayedThoughtLevel);
+  }
+  await saveCustomAgentForm(fixture.name);
+  await assertCustomAgentArtifact(root, fixture);
+}
+
+async function openNewAgentForm(locale: FormLocale) {
+  const newButton = $(`button[aria-label="${FORM_COPY[locale].newAction}"]`);
   await newButton.waitForClickable({
     timeout: 15_000,
     timeoutMsg: "Subagent New 按钮不可用",
@@ -387,13 +532,33 @@ async function createCustomAgent(
     timeout: 15_000,
     timeoutMsg: "Subagent 新建表单没有打开",
   });
+}
 
-  await fillCustomAgentForm(fixture);
-  if (displayedThoughtLevel) {
-    await assertDisplayedThoughtLevel(SUBAGENT_FORM_SELECTOR, displayedThoughtLevel);
-  }
-  await saveCustomAgentForm(fixture.name);
-  await assertCustomAgentArtifact(root, fixture);
+async function cancelAgentForm() {
+  // 取消按钮紧跟在提交按钮后面，不依赖界面语言。
+  await $(SUBAGENT_FORM_SELECTOR).$('button[type="submit"] + button[type="button"]').click();
+  await browser.waitUntil(async () => !(await $(SUBAGENT_FORM_SELECTOR).isExisting()), {
+    timeout: 15_000,
+    timeoutMsg: "Subagent 表单取消后没有关闭",
+  });
+}
+
+async function formHasText(text: string) {
+  return browser.execute(
+    (selector, expected) =>
+      Array.from(document.querySelector(selector)?.querySelectorAll("p") ?? []).some(
+        (node) => node.textContent?.trim() === expected,
+      ),
+    SUBAGENT_FORM_SELECTOR,
+    text,
+  );
+}
+
+async function waitForFormText(text: string) {
+  await browser.waitUntil(() => formHasText(text), {
+    timeout: 15_000,
+    timeoutMsg: `Subagent 表单没有显示: ${text}`,
+  });
 }
 
 async function editCustomAgent(
@@ -663,7 +828,7 @@ function readBuiltInReasoningLevel(state: Record<string, unknown>, agentName: st
   return typeof reasoningLevel === "string" ? reasoningLevel : null;
 }
 
-async function setRendererLocale(locale: "en-US") {
+async function setRendererLocale(locale: FormLocale) {
   const changed = await browser.execute((nextLocale) => {
     const actions = (window as typeof window & { __testActions?: Record<string, unknown> })
       .__testActions;

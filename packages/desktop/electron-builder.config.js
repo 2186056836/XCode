@@ -1,11 +1,15 @@
 /* eslint-disable max-lines -- Electron Builder config keeps related packaging hooks together so build order stays explicit. */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { HELPER_APP_NAME } from "@zcode/zcode-cua/broker/helperConstants";
 import { runCommand, runCommandAndReadStdout } from "../../scripts/spawn-command.mjs";
+import {
+  verifyRuntimeHostPe,
+  windowsUpdateSignatureFilename,
+} from "../../scripts/build-windows-runtime-host.mjs";
 import { loadBuiltinProviderConfig } from "../../scripts/builtin-provider-config.mjs";
 import { noticesFileName, stageElectronNotices } from "../../scripts/third-party-notices.mjs";
 import { resolveNativeSearchReleasePlan } from "../../scripts/native-search-tools-config.mjs";
@@ -18,6 +22,7 @@ import {
 import { cleanupPackagedSourcemaps } from "./scripts/packaged-sourcemap-cleanup.mjs";
 import { pruneIncompatiblePlatformPackages } from "./scripts/packaged-platform-dependency-prune.mjs";
 import { getTargetPlatform } from "./scripts/target-platform.mjs";
+import { buildAttachmentFileAssociations } from "./scripts/attachment-file-associations.mjs";
 import {
   resolveDesktopArtifactSuffix,
   resolveDesktopProductIdentity,
@@ -76,6 +81,10 @@ const desktopPackageRoot = import.meta.dirname;
 // Computer Use Helper（macOS .app、Windows runtime）只随真实 producer 打包；开源占位包下跳过随包资源与校验。
 const shouldPackageComputerUseHelper = isRealComputerUseProducerInstalled({ desktopPackageRoot });
 const HELPER_FILENAME = "zcode-browser-import-helper.exe";
+// 预装工具的 Windows 入口 shim 会被复制到用户的预装 bin 目录，由 Agent 直接运行，必须与 App 同一签名。
+const PREINSTALLED_ENTRY_SHIM = "preinstalled-entry-shim/zcode-preinstalled-entry-shim.exe";
+const WINDOWS_UPDATE_SIGNATURE = `windows-update-signature/${windowsUpdateSignatureFilename}`;
+const BROWSER_IMPORT_HELPER = `browser-import/${HELPER_FILENAME}`;
 const runtimeModuleLookupRoots = [
   desktopPackageRoot,
   workspaceRoot,
@@ -185,6 +194,7 @@ async function writeWindowsInstallManifest(context) {
   const visit = async (directory, relativeDirectory = "") => {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
+      if (relativePath.toLowerCase() === WINDOWS_INSTALL_MANIFEST_NAME) continue;
       const absolutePath = join(directory, entry.name);
       if (entry.isDirectory()) {
         await visit(absolutePath, relativePath);
@@ -780,22 +790,37 @@ export default {
           electronVersion: desktopElectronVersion,
         }),
       );
+    }
+    if (actualWindowsTarget) {
       await runTimedAsync("afterPack:writeWindowsInstallManifest", () =>
         writeWindowsInstallManifest(context),
       );
-    }
-    if (context.electronPlatformName === "win32") {
+      // extraResources 跳过缺失源文件时仍可能打包成功；缺失或架构不符的验签器会阻止所有更新。
+      await runTimedAsync("afterPack:assertWindowsUpdateSignature", async () => {
+        const helperPath = resolve(context.appOutDir, "resources", WINDOWS_UPDATE_SIGNATURE);
+        verifyRuntimeHostPe(await readFile(helperPath), actualWindowsTarget.arch);
+      });
       // 普通打包没有 APP_DIR_* 宏；makensis 前落盘按架构的 helper define（见函数注释）。
-      await writeInstallerProcessHelperDefine(
-        context,
-        actualWindowsTarget?.arch ?? targetPlatform.arch,
-      );
+      await writeInstallerProcessHelperDefine(context, actualWindowsTarget.arch);
       signWindowsHelper(context, "tools/runtime-host/zcode-runtime-host.exe");
       signWindowsHelper(context, "tools/runtime-host/zcode-installer-process-helper.exe");
+      runTimedSync("afterPack:signWindowsUpdateSignature", () =>
+        signWindowsHelper(context, WINDOWS_UPDATE_SIGNATURE),
+      );
     }
     if (shouldPackageWindowsBrowserImportHelper) {
       runTimedSync("afterPack:signWindowsBrowserImportHelper", () =>
-        signWindowsHelper(context, `browser-import/${HELPER_FILENAME}`),
+        signWindowsHelper(context, BROWSER_IMPORT_HELPER),
+      );
+    }
+    if (targetPlatform.os === "win32") {
+      // extraResources 缺源文件时 electron-builder 不报错；没有 shim，Windows 预装入口全部无法写入。
+      const shimPath = resolve(context.appOutDir, "resources", PREINSTALLED_ENTRY_SHIM);
+      if (!existsSync(shimPath)) {
+        throw new Error(`Preinstalled entry shim is missing in the packaged app: ${shimPath}`);
+      }
+      runTimedSync("afterPack:signPreinstalledEntryShim", () =>
+        signWindowsHelper(context, PREINSTALLED_ENTRY_SHIM),
       );
     }
   },
@@ -803,10 +828,16 @@ export default {
     if (context.electronPlatformName === "win32") {
       assertSignedWindowsHelper(context, "tools/runtime-host/zcode-runtime-host.exe");
       assertSignedWindowsHelper(context, "tools/runtime-host/zcode-installer-process-helper.exe");
+      runTimedSync("afterSign:assertSignedWindowsUpdateSignature", () =>
+        assertSignedWindowsHelper(context, WINDOWS_UPDATE_SIGNATURE),
+      );
+      runTimedSync("afterSign:assertSignedPreinstalledEntryShim", () =>
+        assertSignedWindowsHelper(context, PREINSTALLED_ENTRY_SHIM),
+      );
     }
     if (shouldPackageWindowsBrowserImportHelper) {
       runTimedSync("afterSign:assertSignedWindowsBrowserImportHelper", () =>
-        assertSignedWindowsHelper(context, `browser-import/${HELPER_FILENAME}`),
+        assertSignedWindowsHelper(context, BROWSER_IMPORT_HELPER),
       );
     }
     if (context.electronPlatformName === "win32" && shouldEnableWindowsVsign) {
@@ -828,6 +859,10 @@ export default {
           {
             from: `bundled-tools/${targetPlatform.key}/runtime-host/zcode-installer-process-helper.exe`,
             to: "tools/runtime-host/zcode-installer-process-helper.exe",
+          },
+          {
+            from: `bundled-tools/${targetPlatform.key}/runtime-host/${windowsUpdateSignatureFilename}`,
+            to: WINDOWS_UPDATE_SIGNATURE,
           },
         ]
       : []),
@@ -851,6 +886,13 @@ export default {
           },
         ]
       : []),
+    {
+      // ZCode 浏览器连接器（Chrome 扩展）。Main 在用户打开「扩展文件夹」时把它同步到数据目录，
+      // 用户从那里加载；包内路径只作为同步源（macOS 的选择框进不了 .app）。
+      from: "resources/chrome-extension",
+      to: "chrome-extension",
+      filter: ["**/*"],
+    },
     {
       // 正式包不能依赖仓库目录读取社区、反馈等内置兜底配置。
       // 显式放入 resources/config，与主进程的 process.resourcesPath 解析保持一致。
@@ -910,6 +952,15 @@ export default {
             // 这里不复用窗口 PNG，避免通知区域在高 DPI 下退化成模糊缩放图。
             from: "build/icon.ico",
             to: "tray_icon.ico",
+          },
+        ]
+      : []),
+    ...(targetPlatform.os === "win32"
+      ? [
+          {
+            // 预装工具入口 shim；Main 按 process.resourcesPath 解析后交给预装进程。
+            from: `bundled-tools/${targetPlatform.key}/preinstalled-entry-shim/zcode-preinstalled-entry-shim.exe`,
+            to: PREINSTALLED_ENTRY_SHIM,
           },
         ]
       : []),
@@ -975,6 +1026,9 @@ export default {
       schemes: ["zcode"],
     },
   ],
+  // 「用 ZCode 打开」：向系统登记输入框支持的附件类型（备选程序，不抢默认），
+  // 文件交给主进程后放进当前会话输入框，见 docs/desktop/open-file-with-zcode.md。
+  fileAssociations: buildAttachmentFileAssociations(desktopProductIdentity.productName),
   mac: {
     minimumSystemVersion: "13.0.0",
     target: ["dmg", "zip"],

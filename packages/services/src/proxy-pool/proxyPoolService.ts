@@ -48,6 +48,7 @@ import { testProxyUrl } from "./proxyTest.js";
 import {
   resolveAccountFamilyProviderId,
   supportsAccountBinding,
+  supportsApiKeyPoolBinding,
   supportsProviderBinding,
   type IProxyPoolService,
   type ProviderBindingContext,
@@ -141,16 +142,18 @@ export function createProxyPoolService(
       return undefined;
     }
     const requestProfile = provider.effectiveConfig.requestProfile ?? undefined;
-    // 连接列表只对多账号供应商查询（qoder / codebuddy）；其他供应商没有「连接」概念，
+    // 连接列表只对多账号供应商查询（qoder / codebuddy / Key 池）；其他供应商没有「连接」概念，
     // 跳过查询既省一次凭据读取，也天然不给这类供应商提供代理池入口。
-    const accounts = supportsAccountBinding(requestProfile, provider.providerId)
-      ? await dependencies
-          .listProviderAccounts(providerId, requestProfile)
-          .catch((error: unknown) => {
-            log?.warn(`[proxy-pool] list connections failed for ${providerId}:`, error);
-            return [];
-          })
-      : [];
+    const accounts =
+      supportsAccountBinding(requestProfile, provider.providerId) ||
+      supportsApiKeyPoolBinding(provider.effectiveConfig.access)
+        ? await dependencies
+            .listProviderAccounts(providerId, requestProfile)
+            .catch((error: unknown) => {
+              log?.warn(`[proxy-pool] list connections failed for ${providerId}:`, error);
+              return [];
+            })
+        : [];
     return {
       providerId,
       requestProfile,
@@ -202,7 +205,19 @@ export function createProxyPoolService(
     await dependencies.saveProviderProxy(providerId as ProviderId, binding ?? null);
   };
 
-  return {
+  // 只在公开入口排队：内部视图/read-repair 直接调用 helper，避免等待自己造成死锁。
+  // 队列覆盖读-改-写整个事务；只串行落盘仍会让两个账号操作覆盖同一份旧绑定。
+  let operationTail: Promise<void> = Promise.resolve();
+  const enqueue = <T>(operation: () => Promise<T>): Promise<T> => {
+    const result = operationTail.then(operation);
+    operationTail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+
+  const operations: IProxyPoolService = {
     async getState(): Promise<ProxyPoolState> {
       const pools = await readPools();
       return { pools, providers: await views.buildProviderViews(pools) };
@@ -277,14 +292,27 @@ export function createProxyPoolService(
       return views.readProviderView(providerId, await readPools());
     },
 
-    async getProviderProxyBinding(
-      providerId: string,
-    ): Promise<ProviderProxyBinding | undefined> {
-      // 直读 effectiveConfig：UI 视图会按能力裁掉 provider 级出口（无 group 的
-      // 免费供应商会被 drop），但请求侧仍按原始绑定出站——记账要显示真实出口。
+    async getProviderProxyBinding(providerId: string): Promise<ProviderProxyBinding | undefined> {
+      const pools = await readPools();
       const view = await dependencies.getProviderSettingsView();
       const provider = view.providers.find((item) => item.providerId === providerId);
-      return provider?.effectiveConfig.api?.proxy ?? undefined;
+      if (!provider) return undefined;
+      const access = provider.effectiveConfig.access;
+      const family =
+        access?.type === "zhipu-account" && access.accountType != null
+          ? resolveAccountFamilyProviderId(access.accountType)
+          : null;
+      // 请求不能依赖打开 UI 才修复：族部分保存/解绑或重启后，先以持久化权威值补齐成员。
+      // helper 已在当前服务队列内执行，不递归调用公开入口。
+      if (family) return accountFamily.refreshBinding(family, pools);
+      const stored = provider.effectiveConfig.api?.proxy ?? undefined;
+      const binding = refreshProviderProxyBinding(stored, pools);
+      if (JSON.stringify(binding) !== JSON.stringify(stored)) {
+        // 池撤销先落盘、快照同步失败时，请求期重试修复；再失败就拒绝，不能返回旧出口。
+        await dependencies.saveProviderProxy(provider.providerId as ProviderId, binding ?? null);
+      }
+      // 只刷新池事实，不走 UI eligibility/dropProviderProxyRotation，保留原始 provider 级出口。
+      return binding;
     },
 
     async saveAccountBinding(
@@ -344,7 +372,7 @@ export function createProxyPoolService(
       // 保持用户在 UI 里选中的顺序：轮询语义依赖顺序，不能按池列表顺序重排。
       const entries = poolIds
         .map((poolId) => byId.get(poolId))
-        .filter((entry): entry is ProxyPoolEntry => Boolean(entry));
+        .filter((entry): entry is ProxyPoolEntry => Boolean(entry?.isActive));
       if (entries.length === 0 || context.connectionIds.length === 0) {
         return views.readProviderView(providerId, pools);
       }
@@ -419,5 +447,27 @@ export function createProxyPoolService(
       );
       return views.readProviderView(providerId, pools);
     },
+  };
+
+  return {
+    getState: () => enqueue(() => operations.getState()),
+    savePool: (input) => enqueue(() => operations.savePool(input)),
+    deletePool: (poolId) => enqueue(() => operations.deletePool(poolId)),
+    setPoolActive: (poolId, isActive) => enqueue(() => operations.setPoolActive(poolId, isActive)),
+    // 网络探针不改状态，不能用它阻塞绑定保存和 read-repair。
+    testPool: (input) => operations.testPool(input),
+    getProviderBinding: (providerId) => enqueue(() => operations.getProviderBinding(providerId)),
+    getProviderProxyBinding: (providerId) =>
+      enqueue(() => operations.getProviderProxyBinding(providerId)),
+    saveAccountBinding: (providerId, accountId, poolId) =>
+      enqueue(() => operations.saveAccountBinding(providerId, accountId, poolId)),
+    applyPoolToAllAccounts: (providerId, poolId) =>
+      enqueue(() => operations.applyPoolToAllAccounts(providerId, poolId)),
+    distributePools: (providerId, poolIds) =>
+      enqueue(() => operations.distributePools(providerId, poolIds)),
+    saveProviderBinding: (providerId, input) =>
+      enqueue(() => operations.saveProviderBinding(providerId, input)),
+    saveAccountRotation: (providerId, settings) =>
+      enqueue(() => operations.saveAccountRotation(providerId, settings)),
   };
 }

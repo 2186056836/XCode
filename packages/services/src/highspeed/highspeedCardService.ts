@@ -3,6 +3,7 @@ import {
   resolveHighspeedDrawProviderId,
   highspeedDrawResponseSchema,
   HIGHSPEED_CARD_EXPIRED_PROVIDER_ERROR_CODE,
+  resolveOfficialSourceUserAgent,
   type HighspeedCardApi,
   type HighspeedCardUsage,
   type HighspeedCardSnapshot,
@@ -16,6 +17,8 @@ import {
   type ModelSelection,
 } from "@zcode/shared";
 import type { IHighspeedCardService } from "#src/highspeed/highspeedCard.js";
+// 这个文件在渲染进程的模块图里（UI 从 @zcode/services 根入口导入）：只能依赖浏览器可用的模块。
+// 官方 UA 的取值因此放在 shared，不能引用 Node 专用的 providers/sourceHeaders.js。
 
 export { createHighspeedHttpTransport } from "./highspeedHttpTransport.js";
 
@@ -159,6 +162,8 @@ export function buildHighspeedTurnExecution(params: {
         }),
         "X-Highspeed-Card-ID": params.card.cardId,
       },
+      // 加速轮没有逐 attempt 的 Host 回调：官方 UA（官方平台最新版本）随本轮材料一次下发。
+      sourceUserAgent: resolveOfficialSourceUserAgent(),
     },
     // 加速请求任何失败都退回会话模型跑完本轮（spec §2.2）：规则按序匹配，卡过期（3402）单独给出
     // 原因以便 Renderer 区分提示；兜底规则不带错误码，覆盖鉴权、限流、5xx、网络、超时、流中断。
@@ -370,7 +375,8 @@ export class HighspeedCardService implements IHighspeedCardService {
   }
 
   private authScope(auth: HighspeedInferenceAuth): string {
-    // 仅保存在 Host 内存；包含会话 revision 的 accountScope 使同账号同 JWT 重登也可区分。
+    // 仅保存在 Host 内存；accountScope 区分账号、套餐与登录（JWT），codingPlanAuthorization
+    // 随关联 token 轮换变化，二者共同决定卡状态何时失效。
     return JSON.stringify([
       auth.accountScope,
       auth.zcodeJwt,

@@ -5,8 +5,8 @@
 // 动态工作流子代理（workflow child）的身份段。
 //
 // 它替换的是主会话面向用户目标的 Agent Identity：子代理的读者是脚本，不是人。
-// 它**不**替换基座的其他段——安全 IMPORTANT 行与
-// `# Harness` 块从 identity 逐字复用，memory / skills / 项目指令由 builder 照常追加。
+// 它**不**替换基座的其他段——`# Harness` 块从 identity 逐字复用，memory / skills / 项目指令
+// 由 builder 照常追加。官方安全 IMPORTANT 行只在 start-plan 官方模式出现（见下方 official）。
 // 作者写的 persona 叠加在开场句之后、契约之前：角色比通用规则更靠前、更醒目，但开场句先把
 // 「你是谁的谁、输出给谁」说死，persona 不能推翻它。
 //
@@ -18,7 +18,7 @@
 
 import type { ContextSection, WorkflowActorContext } from "../types.js";
 import { estimateTokens } from "../utils.js";
-import { buildHarnessBlock } from "./identity.js";
+import { SECURITY_NOTICE, buildHarnessBlock } from "./identity.js";
 
 /** 工具面的自述：一句「有什么」+ 一句「没有什么」，让模型不去猜。 */
 const TOOL_SURFACE =
@@ -48,6 +48,7 @@ function buildWorkflowContract(): string {
 function buildWorkflowActorIdentityPrompt(
   actor: WorkflowActorContext,
   midConversationSystem: boolean,
+  official: boolean,
 ): string {
   const name = actor.name?.trim();
   const named = name ? `, named "${name}"` : "";
@@ -60,8 +61,10 @@ function buildWorkflowActorIdentityPrompt(
   const parts = [
     opening.join("\n"),
     ...(persona ? ["", persona] : []),
+    // fork 身份段不带官方 SECURITY_NOTICE 安全声明，与主会话身份段一致。只有 start-plan
+    // 官方模式才按官方位置（persona 之后、Harness 之前）放回官方原文：网关逐字校验。
+    ...(official ? ["", SECURITY_NOTICE] : []),
     "",
-    // fork 身份段不带官方 SECURITY_NOTICE 安全声明，与主会话身份段一致。
     buildHarnessBlock(midConversationSystem),
     "",
     buildWorkflowContract(),
@@ -72,8 +75,9 @@ function buildWorkflowActorIdentityPrompt(
 export function buildWorkflowActorIdentitySection(
   actor: WorkflowActorContext,
   midConversationSystem = true,
+  official = false,
 ): ContextSection {
-  const content = buildWorkflowActorIdentityPrompt(actor, midConversationSystem);
+  const content = buildWorkflowActorIdentityPrompt(actor, midConversationSystem, official);
   return {
     name: "Workflow Actor Identity",
     source: "workflow_actor_identity",

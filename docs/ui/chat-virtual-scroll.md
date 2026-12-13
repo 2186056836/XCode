@@ -37,6 +37,21 @@
 
 浏览器回归：`node --test packages/ui/test/browser/manual-review/pending/conversation-timeline-resize.test.mjs`。覆盖真实 timeline、消息组件和虚拟列表的桌面/手机紧凑布局、深浅主题、内容列独立宽度过渡；数据为确定性 fixture，手机远控传输不属于该测试覆盖范围。桌面实际会话继续由 `conversation-session-v4-scroll.test.ts` 覆盖流式输出与滚动记忆。
 
+## 历史分页与短视口自愈
+
+冷快照只保证首屏（`snapshotTailWindowRows`，60 行）。长 turn 可以把尾窗全部占满，历史分区为空；此时滚动视口没有可滚动距离，`scroll` 事件不会产生，顶边预取永远不会触发——界面只剩当前轮、下方大片空白且无法上翻。
+
+- 交互分页（`loadOlder`）改用协议上限 `rowsRangeMaxLimit`（200 行/页），向上翻历史不再按 60 行一页推进。
+- `ConversationTimeline` 在 `canLoadOlder && !loadingOlder` 且 `scrollHeight <= clientHeight + 24px` 时自动补一页；补到出现滚动条即停。单个会话自动补页上限 8 页，仅防异常数据把整段历史一次拉进 renderer，不改变"远控全量历史必须显式加载"的边界。
+- 强制 snapshot 仍整体替换权威字段（`seq`、`logEpoch`、`control`、`queue` 等），但会把本地已通过 `rows/range` 补拉、且严格早于新尾窗首行的行重新前插。保留条件：同一 `logEpoch`、同一 `firstRowId`、`totalCount` 未变小（未发生 `row.removed` 截断）。这些行本来就来自权威 `rows/range`，不伪造协议事实；跨 runtime 换代或分支截断一律丢弃。
+- `SessionDataLayer` keep-warm 由 30s 提升到 120s，减少频繁切换会话时的冷打开（窗口重置为 60 行、已补拉历史与滚动记忆丢失）。
+
+```text
+冷快照 60 行 → 内容不足一屏 → 自动 rows/range（≤200/页，≤8 页）
+              ↘ 出现滚动条 → 交还用户滚动 + 顶边预取
+强制 snapshot → 权威字段整体替换 → 同分支 older rows 前插（epoch/firstRowId/totalCount 校验）
+```
+
 ## 编辑重发的显示交接
 
 编辑最后一条用户输入会先提交 branch cut，再发布 replacement input。两者跨帧时，
@@ -165,7 +180,7 @@ ZCODE_E2E_MANUAL_REVIEW=1 pnpm --filter @zcode/desktop exec wdio run wdio.conf.t
 
 - 桌面端 `desktop-continuous` 仍保持 direct continuous 主链路。
 - 手机远控 `web-remote-replayable` 仍通过 replayable snapshot/gap 恢复边界展示消息。
-- 远控全量历史仍由显式加载控制，不因虚拟滚动重新触发隐式全量快照传输。
+- 远控全量历史仍由显式加载控制，不因虚拟滚动重新触发隐式全量快照传输。短视口自愈只消费有界的 `rows/range` 分页（≤200 行/页、≤8 页），不触发全量 snapshot。
 
 ## 部分轮次补齐的绘制一致性（SSV03）
 
@@ -194,6 +209,15 @@ flowchart LR
 验收：共享 Timeline 浏览器 E2E 覆盖桌面/手机、深浅主题、段尾历史、最终正文边界、CUA 分隔与流式追加，断言已有消息 DOM 和展开区节点不变、补页不重播淡入。另用本机隔离的真实长会话及三个子 Agent 冷恢复顺序验证，录屏与原始数据保留在本地诊断产物，不进入仓库。
 
 合入统一连续摘要后，旧 CUA 虚拟分组及其展开记忆已随上游移除；不恢复旧分组。CR-01 继续覆盖同 response 的 CUA 与未归类工具交错、普通历史后追加 CUA 摘要组、前插新组与组内行、之后继续流式追加。按现行摘要分组规则断言兄弟 key 无重复告警，原组 DOM、各自展开状态及动画不变，新组不继承其他组的展开状态。
+
+## 运行期摘要分组稳定性（SSV07）
+
+运行中的轮次里，过程区不能在「单项直出」和「多项折叠组头」之间来回切换：工具开始/结束时分组成员变化，live tail 高度随之收缩/撑开，就是连续闪烁的来源。
+
+- `ConversationTurnGroup` 在 `autoExpandRunning && taskRunning` 时把单项摘要也交给 `ConsecutiveSummaryGroup` 渲染；轮次结束后单项恢复直出，终态展示与原有行为一致。
+- `ConsecutiveSummaryGroup` 的运行态默认展开：`effectiveOpen = 用户手动状态 ?? (autoExpandRunning && taskRunning)`。用户点过开合后由手动状态接管；轮次结束后未手动调整的组回到折叠。
+- 只读分享/回放不设置 `autoExpandRunning`，保持静态折叠语义。
+- 展开仍受组内容 `max-h-[calc(16lh+30*var(--spacing))]` 限高滚动，运行期不会把整页无限拉高；分组 key 仍按共有行延续，不因运行期成员变化重新挂载。
 
 ## Stop 终态的轮次身份（SSV06）
 

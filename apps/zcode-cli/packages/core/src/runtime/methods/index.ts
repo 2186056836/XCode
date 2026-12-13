@@ -8,13 +8,7 @@ import {
   setExecutionState,
 } from "./config.js";
 import { getMode, getPlanEnabled } from "./config.js";
-import {
-  getLastModelRequestAuth,
-  getLastResolvedEgress,
-  getSystemPromptOverrides,
-  setLastModelRequestAuth,
-  setLastResolvedEgress,
-} from "./config.js";
+import { getSystemPromptOverrides } from "./config.js";
 import { getSessionModelSelection, setSessionModelSelection } from "./config.js";
 import { getProjectId } from "./config.js";
 import { setWorkingDirectory } from "./config.js";
@@ -98,7 +92,7 @@ import { createContextBuilderFromSnapshot } from "./context.js";
 import { loadProjectMemoryRoot } from "./context.js";
 import { logMemorySkipped } from "./context.js";
 import { injectPluginReferenceReminderFromTurn } from "./plugin-reference.js";
-import { initializeMcp, refreshMcpToolsIfChanged } from "./mcp.js";
+import { initializeMcp } from "./mcp.js";
 import { startMcpStartup } from "./mcp.js";
 import { discoverSkillsForContext } from "./context.js";
 import { createConfigOnlyContextSnapshot } from "./context.js";
@@ -180,6 +174,7 @@ import {
   cancelBackgroundTask,
   cancelRunningRuntimeBackgroundTasks,
   hasRunningBackgroundTasks,
+  hasRuntimeTask,
   stopBackgroundTask,
 } from "./background.js";
 import { buildBackgroundTaskPayload } from "./background.js";
@@ -223,10 +218,6 @@ export function installAgentRuntimeMethods(ctor: AgentRuntimeConstructor): void 
   const proto = ctor.prototype as Record<string, unknown>;
   proto.updateConfig = updateConfig;
   proto.getSystemPromptOverrides = getSystemPromptOverrides;
-  proto.getLastModelRequestAuth = getLastModelRequestAuth;
-  proto.setLastModelRequestAuth = setLastModelRequestAuth;
-  proto.getLastResolvedEgress = getLastResolvedEgress;
-  proto.setLastResolvedEgress = setLastResolvedEgress;
   proto.setExecutionState = setExecutionState;
   proto.grantPermissionMode = grantPermissionMode;
   proto.initializeSessionShellEnvironmentIfNeeded = initializeSessionShellEnvironmentIfNeeded;
@@ -318,7 +309,6 @@ export function installAgentRuntimeMethods(ctor: AgentRuntimeConstructor): void 
   proto.logMemorySkipped = logMemorySkipped;
   proto.injectPluginReferenceReminderFromTurn = injectPluginReferenceReminderFromTurn;
   proto.initializeMcp = initializeMcp;
-  proto.refreshMcpToolsIfChanged = refreshMcpToolsIfChanged;
   proto.startMcpStartup = startMcpStartup;
   proto.discoverSkillsForContext = discoverSkillsForContext;
   proto.createConfigOnlyContextSnapshot = createConfigOnlyContextSnapshot;
@@ -404,6 +394,7 @@ export function installAgentRuntimeMethods(ctor: AgentRuntimeConstructor): void 
   proto.stopBackgroundTask = stopBackgroundTask;
   proto.cancelRunningRuntimeBackgroundTasks = cancelRunningRuntimeBackgroundTasks;
   proto.hasRunningBackgroundTasks = hasRunningBackgroundTasks;
+  proto.hasRuntimeTask = hasRuntimeTask;
   proto.buildBackgroundTaskPayload = buildBackgroundTaskPayload;
   proto.createEvent = createEvent;
   proto.appendEvent = appendEvent;

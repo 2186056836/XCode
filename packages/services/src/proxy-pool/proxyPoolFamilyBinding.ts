@@ -42,6 +42,11 @@ export interface AccountFamilyBinding {
     family: ModelProviderFamilyId,
     binding: ProviderProxyBinding | undefined,
   ): Promise<void>;
+  /** 在服务队列内刷新池快照并补齐全部成员；失败时拒绝，不能返回已同步的假象。 */
+  refreshBinding(
+    family: ModelProviderFamilyId,
+    pools: readonly ProxyPoolEntry[],
+  ): Promise<ProviderProxyBinding | undefined>;
   buildView(
     family: ModelProviderFamilyId,
     pools: ProxyPoolEntry[],
@@ -64,41 +69,57 @@ export function createAccountFamilyBinding(
     family: ModelProviderFamilyId,
   ): Promise<ProviderSettingsProviderView[]> => {
     const view = await dependencies.getProviderSettingsView();
-    return view.providers.filter((provider) => {
-      const access = provider.effectiveConfig.access;
-      if (!access || access.type !== "zhipu-account") {
-        return false;
-      }
-      return access.accountType === family;
-    });
+    return view.providers
+      .filter((provider) => {
+        const access = provider.effectiveConfig.access;
+        if (!access || access.type !== "zhipu-account") {
+          return false;
+        }
+        return access.accountType === family;
+      })
+      .sort((left, right) =>
+        left.providerId < right.providerId ? -1 : left.providerId > right.providerId ? 1 : 0,
+      );
   };
 
   /**
-   * family 级绑定表的读。
-   *
-   * 同族 provider 共享同一份账号表，也就必须共享同一份绑定表：取第一个带绑定的成员作为
-   * 权威值（写入是整族同步写的，正常情况下它们始终一致）。
+   * 成员按稳定顺序写入，首个显式值就是持久化的恢复依据，不能跳过 null。
+   * 原来跳过 null 会在部分解绑后从后面的旧成员读回绑定；固定排序也避免 UI 调序改变权威值。
    */
-  const readFamilyBinding = async (
-    family: ModelProviderFamilyId,
-  ): Promise<ProviderProxyBinding | undefined> => {
-    for (const provider of await resolveFamilyProviders(family)) {
-      const binding = provider.effectiveConfig.api?.proxy;
-      if (binding) {
-        return binding;
-      }
+  const readFamilyBinding = (
+    providers: readonly ProviderSettingsProviderView[],
+  ): ProviderProxyBinding | null | undefined =>
+    providers.find((provider) => provider.effectiveConfig.api?.proxy !== undefined)?.effectiveConfig
+      .api?.proxy;
+
+  const writeMembers = async (
+    providers: readonly ProviderSettingsProviderView[],
+    binding: ProviderProxyBinding | null,
+  ): Promise<void> => {
+    for (const provider of providers) {
+      if (JSON.stringify(provider.effectiveConfig.api?.proxy) === JSON.stringify(binding)) continue;
+      // 先保存排序靠前的成员；失败即停止，下一次读取/重试从已保存的首个显式值继续。
+      await dependencies.saveProviderProxy(provider.providerId as ProviderId, binding);
     }
-    return undefined;
   };
 
-  /** family 级绑定表的写：整族同步写，这样 agent 用哪个成员 provider 都读到同一份绑定。 */
   const writeBinding = async (
     family: ModelProviderFamilyId,
     binding: ProviderProxyBinding | undefined,
   ): Promise<void> => {
-    for (const provider of await resolveFamilyProviders(family)) {
-      await dependencies.saveProviderProxy(provider.providerId as ProviderId, binding ?? null);
-    }
+    await writeMembers(await resolveFamilyProviders(family), binding ?? null);
+  };
+
+  const refreshBinding = async (
+    family: ModelProviderFamilyId,
+    pools: readonly ProxyPoolEntry[],
+  ): Promise<ProviderProxyBinding | undefined> => {
+    const providers = await resolveFamilyProviders(family);
+    const stored = readFamilyBinding(providers);
+    const binding = refreshProviderProxyBinding(stored ?? undefined, pools);
+    // 从未配置时不制造空 overlay；有过显式值后则检查每个成员，包含缺失成员与解绑标记。
+    if (stored !== undefined) await writeMembers(providers, binding ?? null);
+    return binding;
   };
 
   const readFamilyAccounts = async (
@@ -115,11 +136,12 @@ export function createAccountFamilyBinding(
       return {
         providerId: family,
         connectionIds: accounts.map((account) => account.id),
-        binding: await readFamilyBinding(family),
+        binding: readFamilyBinding(await resolveFamilyProviders(family)) ?? undefined,
       };
     },
 
     writeBinding,
+    refreshBinding,
 
     /**
      * family 视图：账号行按 OAuth 账号表渲染，出口绑定是同族共享的那一份。
@@ -129,16 +151,7 @@ export function createAccountFamilyBinding(
      * UI 侧可以直接复用 ProviderAccountBinding / ProviderAccountRotationControl。
      */
     async buildView(family, pools) {
-      const stored = await readFamilyBinding(family);
-      // 与 provider 视图同一套 read-repair：停用/删除的池会让绑定失效，顺手落盘。
-      const binding = refreshProviderProxyBinding(stored, pools);
-      if (JSON.stringify(binding) !== JSON.stringify(stored)) {
-        try {
-          await writeBinding(family, binding);
-        } catch (error) {
-          log?.warn(`[proxy-pool] heal binding failed for ${family}:`, error);
-        }
-      }
+      const binding = await refreshBinding(family, pools);
       const accounts = await readFamilyAccounts(family);
       // 单账号没有轮询意义；读取失败按「未配置」处理，不阻断整个视图。
       const accountRotation =

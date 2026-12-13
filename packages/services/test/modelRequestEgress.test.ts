@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { zcodeProviderRuntimeHeadersResponseSchema } from "@zcode/shared";
 import { resolveConnectionEgress } from "../src/zcode-agent/modelRequestEgress.js";
 
 function makeService(input: {
@@ -101,5 +104,103 @@ describe("resolveConnectionEgress", () => {
       undefined,
     );
     expect(egress).toEqual({});
+  });
+});
+
+// 执行真实 Host 装配函数，fake 依赖不创建窗口、账号存储或网络请求。
+function createRequestResolver(
+  credentials: Record<string, unknown> | undefined,
+  poolService?: unknown,
+) {
+  const source = ts.createSourceFile(
+    "host.ts",
+    readFileSync(new URL("../src/zcode-agent/zcodeAgentService.ts", import.meta.url), "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  let declaration: ts.FunctionDeclaration | undefined;
+  function find(node: ts.Node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === "resolveAccountRequestAuth")
+      declaration = node;
+    ts.forEachChild(node, find);
+  }
+  find(source);
+  if (!declaration) throw new Error("Host request auth resolver missing");
+  const javascript = ts.transpileModule(declaration.getText(source), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  return new Function(
+    "resolveAccountRequestCredentials",
+    "options",
+    `${javascript}; return resolveAccountRequestAuth;`,
+  )(async () => credentials, { resolveProxyPoolService: () => poolService }) as (request: {
+    providerId: string;
+    accountAccess?: unknown;
+  }) => Promise<Record<string, unknown> | undefined>;
+}
+
+describe("per-attempt private proxy snapshot", () => {
+  const pool = {
+    id: "pool-test",
+    name: "Test Proxy",
+    proxyUrl: "http://user:password@127.0.0.1:8888",
+    isActive: true,
+    type: "http",
+  };
+  const binding = { bindings: {}, provider: { strategy: "none", pools: [pool] } };
+
+  it("transmits current binding and explicit clearing through response validation", async () => {
+    let current: unknown = binding;
+    const resolve = createRequestResolver(undefined, {
+      getProviderProxyBinding: async () => current,
+    });
+    const first = await resolve({ providerId: "free:kilo-free" });
+    const parsed = zcodeProviderRuntimeHeadersResponseSchema.parse({
+      headersApplied: true,
+      requestAuth: first,
+    });
+    expect(parsed.headersApplied && parsed.requestAuth.proxyBinding).toEqual(binding);
+    current = undefined;
+    expect(await resolve({ providerId: "free:kilo-free" })).toEqual({ proxyBinding: null });
+  });
+
+  it("preserves identity and uses a fresh binding for an account request", async () => {
+    const resolve = createRequestResolver(
+      { apiKey: "fake-key", connectionId: "zai:B", accountDisplayName: "B" },
+      { getProviderProxyBinding: async () => binding },
+    );
+    expect(await resolve({ providerId: "account:zai-start-plan", accountAccess: {} })).toEqual({
+      apiKey: "fake-key",
+      connectionId: "zai:B",
+      accountDisplayName: "B",
+      proxyBinding: binding,
+    });
+  });
+
+  it("does not convert missing account credentials into proxy-only success", async () => {
+    const resolve = createRequestResolver(undefined, {
+      getProviderProxyBinding: async () => binding,
+    });
+    expect(
+      await resolve({ providerId: "account:zai-start-plan", accountAccess: {} }),
+    ).toBeUndefined();
+  });
+
+  it("keeps legacy snapshot semantics without a pool service and fails closed on lookup errors", async () => {
+    expect(await createRequestResolver(undefined)({ providerId: "custom-provider" })).toEqual({});
+    const resolve = createRequestResolver(
+      {},
+      {
+        getProviderProxyBinding: async () => {
+          throw new Error("lookup failed");
+        },
+      },
+    );
+    await expect(resolve({ providerId: "free:kilo-free" })).rejects.toThrow("lookup failed");
+    const parsed = zcodeProviderRuntimeHeadersResponseSchema.parse({
+      headersApplied: true,
+      requestAuth: {},
+    });
+    expect(parsed.headersApplied && parsed.requestAuth.proxyBinding).toBeUndefined();
   });
 });

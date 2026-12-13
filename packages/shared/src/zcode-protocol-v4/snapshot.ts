@@ -13,7 +13,7 @@ import {
   zcodeSessionContextCacheUsageSchema,
 } from "../zcode-protocol-legacy-types.js";
 import { timestampSchema } from "./core.js";
-import { displayConversationRowSchema } from "./rows.js";
+import { turnHeaderRowSchema, displayConversationRowSchema } from "./rows.js";
 import { toolCallDisplaySchema } from "./toolDisplay.js";
 
 import { workspaceHookReviewRequestPayloadSchema } from "./workspace-hook-review.js";
@@ -64,6 +64,9 @@ export const activeWorkSummarySchema = z.object({
   ]),
   foregroundExecutionId: z.string().min(1).optional(),
   sourceCommandId: z.string().min(1).optional(),
+  // 启动该工作的输入在命令信封上的 clientId，只在 primaryTurn 写入；sessions-index 由它派生
+  // activeInputClientId，供手机推送识别 ZBot 派发的执行（mobile-event-push.md §3.3）。
+  clientId: z.string().min(1).optional(),
   startedAt: timestampSchema,
 });
 export type ActiveWorkSummary = z.infer<typeof activeWorkSummarySchema>;
@@ -400,6 +403,7 @@ export const commandStateSummarySchema = z.object({
 export type CommandStateSummary = z.infer<typeof commandStateSummarySchema>;
 
 export const backgroundWorkSummarySchema = z.object({
+  resultSummary: z.string().max(4096).optional(),
   workId: z.string(),
   // workflow = workflow run（CreateWorkflow）。**闭集加值的偏斜代价**：
   // 旧桌面收到未知值时整个 state.updated patch 解析失败（已知键的非法值是错误，不是剥离），
@@ -414,13 +418,15 @@ export const backgroundWorkSummarySchema = z.object({
   endedAt: timestampSchema.optional(),
   cancellable: z.boolean().optional(),
   blocked: z.boolean().optional(),
+  // 后台子代理 parked：这一轮已结束，在等它自己的后台工作；仍在运行、可停止。
+  parked: z.boolean().optional(),
   anchorRowId: z.number().nullable(),
   childSessionId: z.string().optional(),
 });
 export type BackgroundWorkSummary = z.infer<typeof backgroundWorkSummarySchema>;
 
 // subagent 运行态属于 conversation 权威投影，而不是 renderer 查询缓存。
-// ended 详情保持 cursor query；snapshot 只携带目录总数，避免运行中并发数量依赖查询时序。
+// snapshot 携带本批结束摘要与历史目录总数；完整历史详情仍通过 cursor query 获取。
 export const runningSubagentSummarySchema = z.object({
   childSessionId: z.string(),
   agentId: z.string().optional(),
@@ -429,6 +435,9 @@ export const runningSubagentSummarySchema = z.object({
   title: z.string(),
   summary: z.string().optional(),
   status: z.enum(["running", "waiting", "blocked"]),
+  // 后台子代理 parked：这一轮已结束，在等它自己的后台工作（后台 Bash、workflow），status 仍是 running、可停止。
+  // 用可选字段而不是 status 新值：status 是闭集，加值会让旧桌面拒收整帧；本对象不是 strict，旧桌面丢掉这个字段。
+  parked: z.boolean().optional(),
   stopControl: z
     .object({ taskId: z.string().min(1), executionId: z.string().min(1) })
     .strict()
@@ -437,11 +446,26 @@ export const runningSubagentSummarySchema = z.object({
 });
 export type RunningSubagentSummary = z.infer<typeof runningSubagentSummarySchema>;
 
+export const activitySummaryDismissedSchema = z.object({
+  at: timestampSchema,
+  workIds: z.array(z.string()),
+  subagentIds: z.array(z.string()),
+  workflowRunIds: z.array(z.string()),
+});
+
 export const subagentProjectionStateSchema = z.object({
   revision: z.number().int().nonnegative(),
   childSessionIds: z.array(z.string()),
   running: z.array(runningSubagentSummarySchema),
   endedTotal: z.number().int().nonnegative(),
+  ended: z
+    .array(
+      runningSubagentSummarySchema.omit({ status: true, stopControl: true, parked: true }).extend({
+        status: z.enum(["success", "failed", "cancelled"]),
+        endedAt: timestampSchema.optional(),
+      }),
+    )
+    .optional(),
 });
 export type SubagentProjectionState = z.infer<typeof subagentProjectionStateSchema>;
 
@@ -461,6 +485,8 @@ export const goalIterationStateSchema = z.object({
 export type GoalIterationState = z.infer<typeof goalIterationStateSchema>;
 
 export const goalStateSchema = z.object({
+  // 完成后下一条真实输入隐藏摘要；不删除目标历史，旧客户端缺席按可见处理。
+  summaryHidden: z.boolean().optional(),
   // default 仅用于旧快照兼容；新投影始终携带当前 target 身份和计时事实。
   targetId: z.string().default(""),
   objective: z.string(),
@@ -558,6 +584,10 @@ export const conversationSnapshotSchema = z.object({
   pendingInteractions: z.array(pendingInteractionSchema),
   pendingCommands: z.array(commandStateSummarySchema),
   backgroundWorks: z.array(backgroundWorkSummarySchema),
+  activitySummaryDismissed: activitySummaryDismissedSchema.optional(),
+  activityAvatarDismissed: activitySummaryDismissedSchema.optional(),
+  // 当前批次成功的独立 child 与 Workflow 数（排除已收起历史）；不含 Bash。null 表示完整历史读取失败。
+  completedActivityCount: z.number().int().nonnegative().nullable().optional(),
   // optional 只服务旧快照 wire 兼容；新 CLI 的初始态和每次投影都始终携带该字段。
   subagents: subagentProjectionStateSchema.optional(),
   // 冷快照必须携带 workflowRuns：漏这一处，刷新/重连后正在跑的 run 会静默消失
@@ -565,6 +595,8 @@ export const conversationSnapshotSchema = z.object({
   workflowRuns: workflowRunsStateSchema.optional(),
   goal: goalStateSchema.nullable(),
   plan: planStateSchema.nullable(),
+  // 完整历史派生的轻量引用，不依赖 B 区尾部窗口。
+  latestFileChanges: turnHeaderRowSchema.nullable().optional(),
   // 软门禁(Soft Gate)：additive 字段,必须带 default(null)。
   // 旧快照/旧发送端不携带此字段 → 解析得 null,不破坏兼容性(遵守冻结规则)。
   // pendingCount === 0 时投影层置 null(提示条消失)。

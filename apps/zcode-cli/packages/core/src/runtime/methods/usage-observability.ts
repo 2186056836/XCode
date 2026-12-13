@@ -9,6 +9,7 @@ import type {
   MessageId,
   Model,
   ModelRequestAuth,
+  ModelResolvedEgress,
   ModelUsage,
   SessionEvent,
   ToolCallId,
@@ -20,6 +21,7 @@ import type { RuntimeModelTextResult } from "../types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { isAccountScopedProviderId } from "@zcode/shared";
 import { isModelContextExceededError } from "../helpers/index.js";
+import { consumeModelRequestAttribution } from "./model-runtime-headers.js";
 
 type ModelUsageQuerySource =
   | "main_turn"
@@ -59,6 +61,8 @@ export async function recordModelUsageFact(
   runtime: AgentRuntimeInternal,
   input: RecordModelUsageInput,
 ): Promise<void> {
+  // 无 store、写入失败和取消也必须消费本次事实，不能留给下一次同模型调用。
+  const attribution = consumeModelRequestAttribution(runtime, input);
   const usageStore = usageStoreFor(runtime);
   if (!usageStore) return;
 
@@ -69,17 +73,17 @@ export async function recordModelUsageFact(
     (event) => event.type === "model_request_failed",
   );
   const usage = input.result?.usage ?? failedNetworkEvent?.usage;
-  // 本次请求实际用到的账号与出口代理（host 选号时下发）。
-  // lastModelRequestAuth 是 runtime 上的粘性字段：自定义 provider 不绑定请求级鉴权，
-  // 不会刷新它，直接取会把上一次账号族请求（zai/bigmodel/Qoder/CodeBuddy）的账号
-  // 串到本条 usage 上。只在 provider 本身有账号概念时才认这份材料。
-  const rawRequestAuth = runtime.getLastModelRequestAuth?.();
-  const requestAuth = isAccountScopedProviderId(String(input.model.providerId))
-    ? rawRequestAuth
-    : undefined;
-  // 供应商级轮询是 per-request 选择：host 只能给候选快照，真实命中的节点由 adapter
-  // 在 fetch 层回报。有它就覆盖，否则保留 host 的出口信息（连接级绑定 / 跟随全局）。
-  const resolvedEgress = runtime.getLastResolvedEgress?.();
+  // 账户只认本次刷新回报；代理只认传输回报，host 候选快照不能证明已经出站。
+  // XCode fork：账号归因不再按 provider id 白名单裁剪。通用 Key 池是 api-key 型多账号
+  // 供应商，host 逐请求选号后回报的 connectionId 就是本次用的池条目（备注在
+  // accountDisplayName）。归因按 trace + 模型隔离，只可能来自本请求自己的刷新，不会把
+  // 上一次别的供应商请求的账号串进来；白名单外的行另打 accountSource 标记，读取侧
+  // 据此与早期版本串号留下的残留行区分。
+  const requestAuth = attribution?.requestAuth;
+  const accountSource = isAccountScopedProviderId(String(input.model.providerId))
+  ? undefined
+  : "request";
+  const resolvedEgress = attribution?.resolvedEgress;
   const firstTokenAt = firstModelTokenAt(input.events, input.networkEventStartIndex);
   const durationMs = completedAt - input.startedAt;
   const errorInfo = errorInfoFor(input.error, failedNetworkEvent);
@@ -133,6 +137,7 @@ export async function recordModelUsageFact(
         input.result?.providerMetadata,
         requestAuth,
         resolvedEgress,
+        accountSource,
       ),
     });
   } catch (error) {
@@ -452,36 +457,38 @@ function numberValue(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
 }
 
-/**
- * 把账号 / 出口代理并进 providerMetadata。
- *
- * 「使用详情」要按请求展示这两个维度，但它们不在 usage 表的独立列里，
- * 只能借 providerMetadata（JSON 列）承载。provider 自带的 metadata 优先保留。
- *
- * 出口代理优先用 `resolvedEgress`：供应商级轮询的池是 adapter 在 fetch 时才挑的，
- * host 下发的 `requestAuth.proxyDisplayName` 只是候选快照（「轮询 N 个池」）。
- * 真正出站过哪个节点，只有 adapter 回报的那份算数。
- */
+/** 保留 provider 自有信息；保留字段必须由本次请求事实重建，不能沿用旧标签。 */
 function mergeProviderMetadata(
   providerMetadata: unknown,
-  requestAuth: ModelRequestAuth | undefined,
-  resolvedEgress?: { proxyPoolId?: string; proxyDisplayName?: string },
+  requestAuth: Pick<ModelRequestAuth, "connectionId" | "accountDisplayName"> | undefined,
+  resolvedEgress?: ModelResolvedEgress,
+  /** 账号族 / Qoder / CodeBuddy 之外的供应商：标记账号来自本请求的刷新回报。 */
+  accountSource?: "request",
 ): unknown {
   const accountId = requestAuth?.connectionId;
   const accountDisplayName = requestAuth?.accountDisplayName;
-  const proxyPoolId = resolvedEgress?.proxyPoolId ?? requestAuth?.proxyPoolId;
-  const proxyDisplayName = resolvedEgress?.proxyDisplayName ?? requestAuth?.proxyDisplayName;
-  if (!accountId && !accountDisplayName && !proxyPoolId && !proxyDisplayName) {
+  const proxyPoolId = resolvedEgress?.kind === "pool" ? resolvedEgress.proxyPoolId : undefined;
+  const proxyDisplayName =
+    resolvedEgress?.kind === "pool" ? resolvedEgress.proxyDisplayName : undefined;
+  const isMetadataObject =
+    providerMetadata && typeof providerMetadata === "object" && !Array.isArray(providerMetadata);
+  if (!isMetadataObject && !accountId && !accountDisplayName && !resolvedEgress)
     return providerMetadata;
-  }
-  const base =
-    providerMetadata && typeof providerMetadata === "object" && !Array.isArray(providerMetadata)
-      ? (providerMetadata as Record<string, unknown>)
-      : {};
+  const base: Record<string, unknown> = isMetadataObject
+    ? { ...(providerMetadata as Record<string, unknown>) }
+    : {};
+  delete base.accountId;
+  delete base.accountDisplayName;
+  delete base.accountSource;
+  delete base.proxyPoolId;
+  delete base.proxyDisplayName;
+  delete base.proxyRoute;
   return {
     ...base,
     ...(accountId ? { accountId } : {}),
+    ...(accountId && accountSource ? { accountSource } : {}),
     ...(accountDisplayName ? { accountDisplayName } : {}),
+    ...(resolvedEgress ? { proxyRoute: resolvedEgress.kind } : {}),
     ...(proxyPoolId ? { proxyPoolId } : {}),
     ...(proxyDisplayName ? { proxyDisplayName } : {}),
   };

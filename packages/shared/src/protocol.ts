@@ -6,11 +6,11 @@ import type { ZCodeProvider } from "./zcode-task-types-core.js";
 import type { WorkspacePurpose } from "./workspacePurpose.js";
 import type { DynamicWorkflowMode } from "./dynamic-workflow-feature.js";
 import type { EmbeddedBrowserViewportPreference } from "./browser-use/command-metadata.js";
-
 import type { ProxyPoolSettings } from "./proxy-pool.js";
 import { z } from "zod";
 import { customSkinSchema } from "./validationAppSettings.js";
 import type { CustomPersonaTemplate, BuiltinPersonaOverrides } from "./validationAppSettings.js";
+import type { BrowserUseDefaultBrowser } from "./browser-use/backend.js";
 import type { AppToolSearchMode } from "./app-runtime-preferences.js";
 
 // ── Domain types ──
@@ -80,9 +80,9 @@ export interface SystemInfo {
 
 /**
  * 支持的界面语言（BCP-47）。顺序即设置页下拉的展示顺序。
+ * 语言集合、顺序与 Z.ai 手机 App 的语言选择器保持一致（阿拉伯语手机端暂时隐藏，这里也不加）。
  * 新增语言的步骤见 docs/i18n/ui-locales.md。
- */
-// 1112 起 protocol ↔ validationAppSettings ↔ locale 存在模块环；唯一权威定义在
+ */// 1112 起 protocol ↔ validationAppSettings ↔ locale 存在模块环；唯一权威定义在
 // locale.ts（叶子）。必须写成 `export ... from "./locale.js"` 直接指向叶子：写成先 export 本
 // 文件绑定再 import，环上任一入口先求值 validationAppSettings 时该绑定尚未初始化，
 // z.enum(undefined) 在模块加载期就把整个 shared（及所有下游测试）炸掉。
@@ -340,12 +340,24 @@ export interface AppSettings {
   /** 自定义 PEM 根证书路径；下次启动 app/agent 时用于 renderer 校验与 agent NODE_EXTRA_CA_CERTS。 */
   httpProxyCaCertPath?: string;
   /**
+   * 自定义全局 User-Agent；为空时使用官方 `ZCode/<版本>`。
+   * Start Plan 及其官方网关端点（zcode-plan / off-peak / highspeed）始终使用官方值。
+   * 下次启动 app/agent 时生效。
+   */
+  customUserAgent?: string;
+  /** 本机预装工具的自动准备偏好；由预装工具进程写入。 */
+  preinstalledToolsAutoInstall?: boolean;
+  /** Agent 禁用预装版本的工具；缺省全部开启，仅由本机预装进程写入。 */
+  preinstalledToolsAgentDisabled?: string[];
+  /**
    * 内置浏览器忽略 HTTPS 证书校验错误（自签名、过期、域名不匹配等），用于访问内网测试站点。
    * 只影响内置浏览器出口，不影响 XCode 自身对后端与模型 API 的请求。默认关闭，重启后生效。
    */
   embeddedBrowserAllowInsecureCertificates?: boolean;
   /** 文件树单击本地 .html 文件时在内置浏览器打开（默认 false：沿用源码预览）。右键「打开」始终是源码预览。 */
   fileTreeHtmlClickOpensBrowser?: boolean;
+  /** 用户没在对话里指定浏览器时，Browser Use 默认用内置浏览器（iab）还是用户的 Chrome / Edge。只存本机。 */
+  browserUseDefaultBrowser?: BrowserUseDefaultBrowser;
   /** 人类用户主动打开 Browser tab 时的一次性显示偏好；Agent Browser Use 不读写。 */
   embeddedBrowserViewportPreference?: EmbeddedBrowserViewportPreference;
   /**
@@ -418,12 +430,16 @@ export interface AppSettings {
   nativeSearchEnhancementsEnabled?: boolean;
   /** 新建或冷恢复时读取；已有 Runtime 保持原策略。 */
   toolSearchMode?: AppToolSearchMode;
+  /** token 预算提醒；新建或冷恢复时读取，已有 Runtime 保持原值。默认关闭。 */
+  totalTokensReminderEnabled?: boolean;
+  /** Agent 是否总在后台运行；新建或冷恢复时读取，已有 Runtime 保持原值。默认开启。 */
+  agentAlwaysBackgroundEnabled?: boolean;
   /** 新建或冷恢复 Session 是否启用 Memory；默认关闭。 */
   memoryEnabled?: boolean;
-/**
- * XCode fork：第 1 条 system 消息（产品身份行）的自定义替换内容，
- * 新建/冷恢复会话物化时生效；替换语义，清空即恢复内置身份行。
- */
+  /**
+   * XCode fork：第 1 条 system 消息（产品身份行）的自定义替换内容，
+   * 新建/冷恢复会话物化时生效；替换语义，清空即恢复内置身份行。
+   */
   customSystemMessages?: CustomSystemMessagesSettings;
   /** XCode fork：用户自定义身份模板（提示词 + PreFill），在设置页与会话身份里与内置模板并列。 */
   customPersonaTemplates?: CustomPersonaTemplate[];
@@ -439,6 +455,8 @@ export interface AppSettings {
    * 不能用 undefined 表达"清空"）。
    */
   customSkin?: CustomSkinSettings | null;
+  /** Agent 回复语言（自由文本，未设置时跟随对话语言）；只由 Main 写入，见 docs/i18n/agent-reply-language.md。 */
+  replyLanguage?: string;
   onboardingOccupation?:
     | "office"
     | "developer"

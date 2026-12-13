@@ -9,7 +9,7 @@ import {
   type SessionStorePort,
   type ToolPart,
 } from "@zcode/contracts";
-import { MessageHistoryImpl } from "../src/agent/message-history.js";
+import { MessageHistoryImpl, toModelToolCall } from "../src/agent/message-history.js";
 import { hydrateMessageHistoryFromSession } from "../src/agent/session-history-hydrator.js";
 import { buildProviderRequestMessages } from "../src/runtime/helpers/provider-request-messages.js";
 import type { AgentRuntimeInternal } from "../src/runtime/internal.js";
@@ -25,6 +25,7 @@ const READ_OUTPUT = "read succeeded";
 const READ_ERROR = "read failed";
 const WRITE_ERROR = "injected session write failure";
 const INTERRUPTED_RESULT = "[Tool execution was interrupted before resume]";
+const REQUESTED_TIMEOUT_MS = 90_000;
 
 type FallbackOutcome =
   | "success"
@@ -37,6 +38,7 @@ function createFixture(
   options: {
     outcome?: FallbackOutcome;
     wrapped?: boolean;
+    timeout?: number;
     streamFailure?: boolean;
     earlyWriteFailure?: "pending" | "running" | false;
     delayEarlySchedule?: boolean;
@@ -151,7 +153,11 @@ function createFixture(
                 ? {
                     id: CALL_ID,
                     name: "DeferredToolCall",
-                    input: { name: "StreamRead", input: {} },
+                    input: {
+                      name: "StreamRead",
+                      input: {},
+                      ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+                    },
                   }
                 : { id: CALL_ID, name: "StreamRead", input: {} },
             };
@@ -200,6 +206,7 @@ function createFixture(
     requests,
     handler,
     hydrate,
+    messages: () => store.messages(),
     releaseSchedule,
     lateExecutionSettled,
   };
@@ -299,13 +306,17 @@ describe("streaming tool attempt history", () => {
   });
 
   it("preserves target part and wrapper model identity during failed stream recovery", async () => {
-    const fixture = createFixture({ wrapped: true, streamFailure: true });
+    const fixture = createFixture({
+      wrapped: true,
+      timeout: REQUESTED_TIMEOUT_MS,
+      streamFailure: true,
+    });
     await fixture.runtime.executeTurn("call the deferred tool");
     expect(fixture.handler).not.toHaveBeenCalled();
     const call = {
       id: CALL_ID,
       name: "DeferredToolCall",
-      input: { name: "StreamRead", input: {} },
+      input: { name: "StreamRead", input: {}, timeout: REQUESTED_TIMEOUT_MS },
       blockIndex: 0,
     };
     for (const messages of [fixture.requests[1]!.messages, await fixture.hydrate()]) {
@@ -318,9 +329,142 @@ describe("streaming tool attempt history", () => {
     }
     expect(fixture.parts().at(-1)).toMatchObject({
       tool: "StreamRead",
-      metadata: { modelCallWrapper: "DeferredToolCall" },
+      metadata: {
+        modelCallWrapper: "DeferredToolCall",
+        deferredToolTimeoutMs: REQUESTED_TIMEOUT_MS,
+      },
       state: { input: {}, status: "error" },
     });
+  });
+
+  it.each(["success", "tool-error"] as const)(
+    "retains requested timeout throughout early streaming execution (%s)",
+    async (outcome) => {
+      const fixture = createFixture({
+        wrapped: true,
+        timeout: REQUESTED_TIMEOUT_MS,
+        earlyWriteFailure: false,
+        outcome,
+      });
+      const executeSchedule = vi.spyOn(
+        (fixture.runtime as unknown as AgentRuntimeInternal).executor,
+        "executeSchedule",
+      );
+      expect((await fixture.runtime.executeTurn("call the deferred tool")).response).toBe("done");
+      expect(executeSchedule.mock.calls.flatMap(([calls]) => calls)).toEqual([
+        {
+          id: CALL_ID,
+          name: "StreamRead",
+          input: {},
+          modelCallWrapper: "DeferredToolCall",
+          deferredToolTimeoutMs: REQUESTED_TIMEOUT_MS,
+        },
+      ]);
+      expect(fixture.handler).toHaveBeenCalledTimes(1);
+      expect(fixture.handler.mock.calls[0]?.[0]).toEqual({});
+      expect(fixture.writes.map((part) => part.state.status)).toEqual([
+        "pending",
+        "running",
+        outcome === "success" ? "completed" : "error",
+      ]);
+      for (const part of fixture.writes) {
+        expect(part.metadata).toMatchObject({
+          modelCallWrapper: "DeferredToolCall",
+          deferredToolTimeoutMs: REQUESTED_TIMEOUT_MS,
+        });
+        expect(part.state.input).toEqual({});
+      }
+      for (const messages of [fixture.requests[1]!.messages, await fixture.hydrate()]) {
+        expect(messages.flatMap((message) => message.toolCalls ?? [])).toEqual([
+          {
+            id: CALL_ID,
+            name: "DeferredToolCall",
+            input: { name: "StreamRead", input: {}, timeout: REQUESTED_TIMEOUT_MS },
+            blockIndex: 0,
+          },
+        ]);
+      }
+    },
+  );
+
+  it("validates persisted timeout metadata in ordered and legacy history", async () => {
+    const fixture = createFixture({ wrapped: true, earlyWriteFailure: false });
+    await fixture.runtime.executeTurn("call the deferred tool");
+    const persisted = await fixture.messages();
+    for (const ordered of [true, false]) {
+      for (const timeout of [
+        undefined,
+        null,
+        0,
+        -1,
+        1.5,
+        "90000",
+        NaN,
+        Infinity,
+        600_001,
+        1,
+        600_000,
+      ]) {
+        const messages = structuredClone(persisted);
+        for (const message of messages) {
+          for (const part of message.parts) {
+            if (part.type !== "tool" || part.callID !== CALL_ID) continue;
+            part.metadata = { ...part.metadata, deferredToolTimeoutMs: timeout };
+            if (!ordered) delete part.blockIndex;
+          }
+        }
+        const history = new MessageHistoryImpl();
+        await hydrateMessageHistoryFromSession({ history, messages });
+        const calls = buildProviderRequestMessages({
+          entries: history.toRuntimeEntries(),
+        }).messages.flatMap((message) => message.toolCalls ?? []);
+        expect(calls).toEqual([
+          {
+            id: CALL_ID,
+            name: "DeferredToolCall",
+            input: {
+              name: "StreamRead",
+              input: {},
+              ...(timeout === 1 || timeout === 600_000 ? { timeout } : {}),
+            },
+            ...(ordered ? { blockIndex: 0 } : {}),
+          },
+        ]);
+      }
+    }
+  });
+
+  it("preserves timeout through assistant insertion, history cloning and replacement", () => {
+    const history = new MessageHistoryImpl();
+    history.addAssistant("", [
+      {
+        id: CALL_ID,
+        name: "StreamRead",
+        input: {},
+        modelCallWrapper: "DeferredToolCall",
+        deferredToolTimeoutMs: REQUESTED_TIMEOUT_MS,
+      },
+    ]);
+    const cloned = history.toRuntimeEntries();
+    const clonedCall = cloned.flatMap((entry) =>
+      entry.kind === "attachment" ? [] : (entry.message.toolCalls ?? []),
+    )[0]!;
+    expect(toModelToolCall(clonedCall)).toEqual({
+      id: CALL_ID,
+      name: "DeferredToolCall",
+      input: { name: "StreamRead", input: {}, timeout: REQUESTED_TIMEOUT_MS },
+    });
+    clonedCall.deferredToolTimeoutMs = 1;
+    const preserved = history.toRuntimeEntries();
+    expect(
+      preserved.flatMap((entry) =>
+        entry.kind === "attachment" ? [] : (entry.message.toolCalls ?? []),
+      )[0]!.deferredToolTimeoutMs,
+    ).toBe(REQUESTED_TIMEOUT_MS);
+    history.replaceMessages(preserved);
+    const restored = new MessageHistoryImpl();
+    restored.init(history.toRuntimeEntries());
+    expect(restored.toRuntimeEntries()).toEqual(preserved);
   });
 
   it("selects the new synthetic result after stream failure", async () => {

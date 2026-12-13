@@ -1,14 +1,43 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { prepareDevElectronAppBundle } from "./devElectronAppBundle.mjs";
 import { ensureElectronRuntime } from "./ensure-electron-runtime.mjs";
 
 const root = resolve(import.meta.dirname, "..");
+const repoRoot = resolve(root, "..", "..");
+
+/**
+ * 桌面开发必须使用独立数据根，绝不与安装包（正式版）共用 `~/.xcode`。
+ * `scripts/dev-desktop-env.mjs` 会解析并注入该变量，但直接跑 `dev:runtime`
+ * （tsup watch + vite + electron，pre-dev 不可用时常用）会绕过它，导致 host 写穿到正式目录。
+ * 这里在拉起 Electron 前兜底解析，保证任何 dev 入口都隔离。
+ * 解析顺序与 dev-desktop-env.mjs 一致：环境变量 → 仓库根 `.dev-data-root` → 平台开发目录。
+ */
+function resolveDevDataBaseDir() {
+  const overrideFile = join(repoRoot, ".dev-data-root");
+  if (existsSync(overrideFile)) {
+    const value = readFileSync(overrideFile, "utf8").trim();
+    if (value) return value;
+  }
+  const appData =
+    process.platform === "win32"
+      ? process.env.APPDATA || join(homedir(), "AppData", "Roaming")
+      : process.platform === "darwin"
+        ? join(homedir(), "Library", "Application Support")
+        : process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+  return join(appData, "XCode Dev");
+}
+
+if (!process.env.ZCODE_DATA_BASE_DIR?.trim() && !process.env.ZCODE_DESKTOP_HOME_DIR?.trim()) {
+  process.env.ZCODE_DATA_BASE_DIR = resolveDevDataBaseDir();
+  console.log(`[dev] isolated data root (auto): ${process.env.ZCODE_DATA_BASE_DIR}`);
+}
 const mainBundle = resolve(root, "out/main/index.js");
 const buildReadyMarkers = [
   { name: "main", path: resolve(root, "out/.main-build-ready") },

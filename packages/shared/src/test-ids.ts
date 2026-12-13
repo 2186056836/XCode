@@ -48,6 +48,8 @@ export const TID_LOGOUT_BUTTON = "logout-button";
 /** 终端显隐切换按钮 */
 export const TID_TERMINAL_TOGGLE = "terminal-toggle";
 export const TID_SIDE_PANE_TOGGLE = "side-pane-toggle";
+/** 右侧面板「附件预览」tab 正文（docs/ui/chat-file-attachments.md「附件预览落点」） */
+export const TID_ATTACHMENT_PREVIEW_PANE = "attachment-preview-pane";
 /** Side Pane 完整视图：进入/退出按钮、对话 tab、对话宿主与浮窗各部件 */
 export const TID_SIDE_PANE_FULL_VIEW_TOGGLE = "side-pane-full-view-toggle";
 export const TID_SIDE_PANE_FULL_VIEW_CONVERSATION_TAB = "side-pane-full-view-conversation-tab";
@@ -184,6 +186,12 @@ export const TID_BROWSER_LOAD_ERROR = "browser-load-error";
 export const TID_BROWSER_LOAD_ERROR_CERT_HINT = "browser-load-error-cert-hint";
 /** 预览面板容器 */
 export const TID_PREVIEW_PANE = "preview-pane";
+/** 预览面板顶栏「只显示前 512 KB」部分显示提示 */
+export const TID_PREVIEW_PANE_PARTIAL_HINT = "preview-pane-partial-hint";
+/** 预览面板部分显示时内容底部的警告横条 */
+export const TID_PREVIEW_PANE_PARTIAL_BANNER = "preview-pane-partial-banner";
+/** 预览面板部分显示警告横条里的「打开」按钮 */
+export const TID_PREVIEW_PANE_PARTIAL_BANNER_OPEN = "preview-pane-partial-banner-open";
 /** 预览面板关闭按钮 */
 export const TID_PREVIEW_CLOSE_BUTTON = "preview-close-button";
 /** 预览面板上一段按钮 */
@@ -321,7 +329,7 @@ export const TID_CHAT_SEND_BUTTON = "chat-send-button";
 export const TID_CHAT_STOP_BUTTON = "chat-stop-button";
 /** 聊天加载指示器 */
 export const TID_CHAT_LOADING = "chat-loading";
-/** 聊天右上角状态摘要面板 */
+/** 聊天右上角状态摘要面板（fork 旧版 e2e 仍在引用，保留常量避免用例编译中断） */
 export const TID_CHAT_SUMMARY_PANEL = "chat-summary-panel";
 /** 聊天上下文压缩 timeline 横条（动态后缀为 inputId 或 operationId） */
 export const TID_CHAT_COMPACT_MARKER = "chat-compact-marker";
@@ -416,6 +424,13 @@ export const TID_SETTINGS_PERSONALIZATION_SIZE_HINT = "settings-personalization-
 export const TID_SETTINGS_TOOL_SEARCH_SELECT = "settings-tool-search-select";
 export const TID_SETTINGS_TOOL_SEARCH_OPTION = "settings-tool-search-option";
 export const TID_SETTINGS_NATIVE_SEARCH_SWITCH = "settings-native-search-switch";
+/** 行为与工具中的 token 预算提醒开关 */
+export const TID_SETTINGS_TOTAL_TOKENS_REMINDER_SWITCH = "settings-total-tokens-reminder-switch";
+/** 行为与工具中的 Agent 总在后台运行开关 */
+export const TID_SETTINGS_AGENT_ALWAYS_BACKGROUND_SWITCH =
+  "settings-agent-always-background-switch";
+/** 行为与工具中的 Agent 回复语言输入框 */
+export const TID_SETTINGS_REPLY_LANGUAGE_INPUT = "settings-reply-language-input";
 /** 常规设置中的数据存储路径只读输入框 */
 export const TID_SETTINGS_DATA_BASE_DIR_INPUT = "settings-data-base-dir-input";
 /** 常规设置中的数据存储路径目录选择按钮 */
@@ -496,6 +511,17 @@ export const TID_SETTINGS_MEMORY_PREVIEW = "settings-memory-preview";
 /** 常规设置中的 AskUserQuestion 自动继续开关 */
 export const TID_SETTINGS_ASK_USER_QUESTION_AUTO_RESOLUTION_SWITCH =
   "settings-ask-user-question-auto-resolution-switch";
+/** 浏览器设置「默认浏览器」下拉触发器 */
+export const TID_SETTINGS_BROWSER_DEFAULT_BROWSER_TRIGGER =
+  "settings-browser-default-browser-trigger";
+/** 浏览器设置「默认浏览器」下拉项（动态后缀为 iab / chrome / edge） */
+export const TID_SETTINGS_BROWSER_DEFAULT_BROWSER_ITEM = "settings-browser-default-browser-item";
+/** 浏览器设置「控制我的 Chrome / Edge」行（动态后缀为 chrome / edge） */
+export const TID_SETTINGS_BROWSER_EXTENSION_ROW = "settings-browser-extension-row";
+/** 「控制我的 Chrome / Edge」行的连接状态文字 */
+export const TID_SETTINGS_BROWSER_EXTENSION_STATUS = "settings-browser-extension-status";
+/** 浏览器设置扩展连接行：安装步骤里可点击的扩展页地址 */
+export const TID_SETTINGS_BROWSER_EXTENSIONS_PAGE_LINK = "settings-browser-extensions-page-link";
 /** 设置页通用分区的界面语言下拉触发器 */
 export const TID_SETTINGS_LOCALE_SELECT_TRIGGER = "settings-locale-select-trigger";
 /** 设置页通用分区的界面语言下拉项（动态后缀为 locale preference） */
@@ -506,6 +532,10 @@ export const TID_MCP_SERVER_ROW = "mcp-server-row";
 export const TID_PLUGIN_MCP_SERVER_ROW = "plugin-mcp-server-row";
 /** MCP OAuth 授权按钮（动态后缀为 MCP runtime 名称） */
 export const TID_MCP_OPEN_AUTHORIZATION_BUTTON = "mcp-open-authorization-button";
+/** MCP 添加/编辑表单的「同项目会话共用进程」开关（isolation=workspace） */
+export const TID_MCP_FORM_ISOLATION_SWITCH = "mcp-form-isolation-switch";
+/** MCP 添加/编辑表单的保存按钮 */
+export const TID_MCP_FORM_SAVE_BUTTON = "mcp-form-save-button";
 /** 子智能体列表行（动态后缀为子智能体名称） */
 export const TID_SUBAGENT_ROW = "subagent-row";
 /** 内置子智能体模型选择控件（动态后缀为子智能体名称） */
@@ -567,6 +597,10 @@ export const TID_MODEL_PROVIDER_SELECT_ALL_MODEL = "model-provider-select-all-mo
 // Chat Toolbar
 /** 聊天工具栏模型选择按钮 */
 export const TID_CHAT_MODEL_SELECT_TRIGGER = "chat-model-select-trigger";
+/** 模型选择按钮上的引导气泡（如服务端规则切换草稿模型后的提示） */
+export const TID_CHAT_MODEL_GUIDE = "chat-model-guide";
+/** 模型引导气泡的关闭按钮 */
+export const TID_CHAT_MODEL_GUIDE_DISMISS = "chat-model-guide-dismiss";
 /** 聊天工具栏模型供应商分组（动态后缀为 provider group key） */
 export const TID_CHAT_MODEL_SELECT_GROUP = "chat-model-select-group";
 /** 聊天工具栏模型选择条目（动态后缀为模型 value） */
@@ -643,7 +677,7 @@ export const TID_V4_WORKSPACE_MCP_PENDING_DISMISS = "v4-workspace-mcp-pending-di
 export const TID_V4_COMPOSER = "v4-composer";
 /** v4 composer 文本输入 */
 export const TID_V4_COMPOSER_INPUT = "v4-composer-input";
-/** v4 composer 当前会话后台任务入口 */
+/** v4 composer 当前会话后台任务入口（fork 旧版 e2e 仍在引用，保留常量避免用例编译中断） */
 export const TID_V4_COMPOSER_BACKGROUND_WORK_TRIGGER = "v4-composer-background-work-trigger";
 /** v4 composer 电脑操作（CUA）常驻入口按钮 */
 export const TID_V4_COMPOSER_CUA_ENTRY = "v4-composer-cua-entry";

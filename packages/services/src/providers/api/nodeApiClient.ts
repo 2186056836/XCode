@@ -1,7 +1,10 @@
 import {
   ApiError,
   DEFAULT_XCODE_ENDPOINT_ORIGIN,
+  getPlatformAppVersion,
+  isOfficialGatewayPath,
   normalizeZCodeEndpointOrigin,
+  officialSourceUserAgent,
   rewriteZCodeEndpointUrl,
   type ApiClient,
   type ApiRequestInit,
@@ -150,13 +153,15 @@ function isRequestForEndpoint(input: string | URL, endpointOrigin: string): bool
 }
 
 function withZCodeEndpointHeaders(
+  requestInput: string | URL,
   headers: RequestInit["headers"] | undefined,
   endpointOrigin: string,
   accountRef?: string | null,
   clientLanguage?: string | undefined,
 ): RequestInit["headers"] {
+  const requestUrl = resolveUrl(requestInput);
   const next = new Headers(
-    buildZCodeSourceHeaders({ accountRef: accountRef ?? undefined, clientLanguage }),
+    buildZCodeSourceHeaders({ accountRef: accountRef ?? undefined, clientLanguage, requestUrl }),
   );
   if (headers) {
     new Headers(headers).forEach((value, key) => {
@@ -166,6 +171,10 @@ function withZCodeEndpointHeaders(
 
   if (next.get("HTTP-Referer") === DEFAULT_XCODE_ENDPOINT_ORIGIN) {
     next.set("HTTP-Referer", endpointOrigin);
+  }
+  // Start Plan / 官方网关端点：即使调用方或全局设置写了别的 UA，也强制回官方值。
+  if (isOfficialGatewayPath(requestUrl)) {
+    next.set("User-Agent", officialSourceUserAgent(getPlatformAppVersion()));
   }
   return next;
 }
@@ -183,7 +192,7 @@ function resolveRequestHeaders(
 
   // XCode 后端请求以前只有部分业务路径手动补来源头。
   // 统一在 ApiClient 出口按 endpoint origin 注入，避免 OAuth/config/billing/snapshot 等链路遗漏。
-  return withZCodeEndpointHeaders(headers, endpointOrigin, accountRef, clientLanguage);
+  return withZCodeEndpointHeaders(requestInput, headers, endpointOrigin, accountRef, clientLanguage);
 }
 
 export class NodeApiClient implements ApiClient {

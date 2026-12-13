@@ -5,6 +5,8 @@
  */
 export const CN_UNLINKED_E2E_USER_ID = "zcode-cn-new-user";
 export const CN_UNLINKED_E2E_XCODE_JWT = "e2e-cn-unlinked-zcode-jwt";
+/** 上游 4.0 测试使用的新命名；与 XCODE 名指向同一夹具值。 */
+export const CN_UNLINKED_E2E_ZCODE_JWT = CN_UNLINKED_E2E_XCODE_JWT;
 export const CN_UNLINKED_E2E_UPSTREAM_TOKEN = "e2e-cn-unlinked-upstream-oauth";
 
 /** 明确成功但无关联的 profile：不能被解释成查询失败，也不能产生关联材料。 */

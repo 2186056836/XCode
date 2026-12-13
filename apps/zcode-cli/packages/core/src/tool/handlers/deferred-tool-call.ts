@@ -16,7 +16,7 @@ export const deferredToolCallEntry: ToolEntry = {
   metadata: {
     name: DEFERRED_TOOL_CALL_NAME,
     description:
-      "Immediately call one deferred tool and return its result. Use LocalToolSearch to load its complete definition, then pass its exact name and input object. Only deferred tools can be called here; call resident tools directly using their normal tool calls.",
+      "Immediately call one deferred tool and return its result. Use LocalToolSearch to load its complete definition, then pass its exact name and input object. Only deferred tools can be called here; call resident tools directly using their normal tool calls. For a long-running target, pass optional timeout in milliseconds (maximum 600000) outside input; omitting it keeps the target default. Target maximum and internal timeouts still apply.",
     // 调度前解包并使用目标属性，控制入口本身不声明只读或并发安全。
     readOnly: false,
     concurrentSafe: false,

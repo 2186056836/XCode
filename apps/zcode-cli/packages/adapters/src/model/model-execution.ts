@@ -3,7 +3,9 @@
 // Vercel AI SDK model execution
 // ============================================================
 
+import { createMmspProvider } from "./mmsp-language-model.js";
 import { createAnthropic } from "@ai-sdk/anthropic";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { tmpdir } from "node:os";
@@ -36,17 +38,22 @@ import {
 import type { RegistryProviderConfig } from "@zcode/provider";
 import {
   isOffReasoningLevel,
+  isOfficialGatewayPath,
   mapReasoningEffortForOpenCode,
+  normalizeZCodeSourceHeaderValue,
   OPENCODE_FREE_TLS_HELPER_ENV,
   withOpenRouterAttributionHeaders,
 } from "@zcode/shared";
 import { createAnthropicCompatFetch } from "./anthropic-stream-compat.js";
 import { createOpenAIResponsesJsonCompatFetch } from "./openai-responses-json-compat.js";
 import { createModelOptionMapFetch, type RawRequestBodyCapture } from "./model-option-map-fetch.js";
-import { createNetworkProxyFetch, type NetworkProxyFetchOptions } from "../network/proxy-fetch.js";
+import { createNetworkProxyFetch } from "../network/proxy-fetch.js";
 import { createProviderEndpointRoutingFetch } from "./provider-endpoint-routing-fetch.js";
 import { normalizeModelTlsFailure } from "./failure-tls.js";
-import { createProviderProxyFetch } from "../network/provider-proxy-fetch.js";
+import {
+  createProviderProxyFetch,
+  resolveProviderProxyAccountId,
+} from "../network/provider-proxy-fetch.js";
 import {
   buildSignedQoderRequest,
   unwrapQoderSseStream,
@@ -55,11 +62,21 @@ import {
 import { createOfficialCodingPlanGatewayFetch } from "./official-coding-plan-gateway.js";
 import {
   mergeModelRequestHeaders,
-  withoutModelAuthHeaders,
   withoutContextOwnedModelHeaders,
 } from "./model-request-headers.js";
 
-export type AiSdkProviderKind = "openai" | "anthropic" | "openai-compatible";
+export type AiSdkProviderKind =
+  | "openai"
+  | "anthropic"
+  | "openai-compatible"
+  | "google"
+  | "mmsp";
+
+/** Google 两个协议共用 `kind: "google"`，由 providerOptions.apiFormat 区分；见 google-gemini-protocols.md §2。 */
+export const GOOGLE_INTERACTIONS_API_FORMAT = "google-interactions";
+export const GOOGLE_GENERATIVE_AI_API_FORMAT = "google-generative-ai";
+
+const OPENAI_ENCRYPTED_REASONING_INCLUDE = "reasoning.encrypted_content";
 
 export type EnvRecord = Record<string, string | undefined>;
 
@@ -83,14 +100,21 @@ interface AiSdkProviderConfig {
   accountId?: string;
   /**
    * XCode fork：供应商级代理绑定（provider config 的 api.proxy）。
-   * 只影响本供应商的模型请求，与全局 httpProxy 完全独立，未配置即直连。
+   * 只影响本供应商的模型请求；未配置跟随全局代理。
    */
   proxy?: RegistryProviderConfig["api"]["proxy"];
+}
+
+function isStartPlanProviderConfig(providerConfig: RegistryProviderConfig): boolean {
+  const access = providerConfig.access as { type?: string; mode?: string } | undefined;
+  return access?.type === "zhipu-account" && access.mode === "start-plan";
 }
 
 export interface AiSdkModelExecutionConfig {
   /** 执行环境提供的默认来源信息，不属于 Provider 持久化配置。 */
   defaultHeaders?: Readonly<Record<string, string>>;
+  /** 未自定义时的官方 UA；Start Plan / 官方网关请求强制使用它。 */
+  officialUserAgent?: string;
   endpointRoutingPort?: ProviderEndpointRoutingPort;
   env?: EnvRecord;
   network?: AiSdkNetworkConfig;
@@ -211,17 +235,18 @@ const AUTHORIZATION_HEADER_NAME = "Authorization";
 export class AiSdkModelExecution {
   private readonly env: EnvRecord;
   private readonly defaultHeaders: Record<string, string>;
+  private readonly officialUserAgent?: string;
   private readonly network: AiSdkNetworkConfig;
   private readonly endpointRoutingPort?: ProviderEndpointRoutingPort;
   private readonly logger?: Logger;
   private readonly baseTransport?: ProviderFetch;
   private readonly observeTransport?: AiSdkModelExecutionOptions["observeTransport"];
-  private readonly providerTransports = new Map<string, ProviderFetch>();
   private readonly requestSecurity: ModelRequestSecurityPort;
 
   constructor(config: AiSdkModelExecutionConfig = {}, options: AiSdkModelExecutionOptions = {}) {
     this.env = config.env ?? process.env;
     this.defaultHeaders = { ...config.defaultHeaders };
+    this.officialUserAgent = config.officialUserAgent;
     this.network = { ...config.network };
     this.endpointRoutingPort = config.endpointRoutingPort;
     this.logger = options.logger;
@@ -269,13 +294,31 @@ export class AiSdkModelExecution {
     };
   }): AiSdkModelSnapshot {
     const configuredProvider = toAiSdkProviderConfig(input.providerId, input.providerConfig);
+    // 供应商自带 UA 必须在合并默认头之前判定：合并后一定有 UA，分不清是谁配的。
+    const hasProviderUserAgent = hasHeader(configuredProvider.headers, "user-agent");
     // 重构后模型 SDK 曾只接到用户 Header，漏掉版本和站点归因；在公共绑定边界恢复，
     // 不依赖签名成功，不给各业务重复补头，也不修改 Provider 或已绑定 Model 的配置。
     configuredProvider.headers = mergeModelRequestHeaders(
       withOpenRouterAttributionHeaders(this.defaultHeaders, configuredProvider.baseURL),
       configuredProvider.headers,
     );
+    // Start Plan 及其官方网关端点：无视全局自定义 UA，强制回官方 ZCode/<版本>。
+    const forceOfficialUserAgent =
+      !!this.officialUserAgent &&
+      (isStartPlanProviderConfig(input.providerConfig) ||
+        isOfficialGatewayPath(configuredProvider.baseURL));
+    if (forceOfficialUserAgent) {
+      configuredProvider.headers = mergeModelRequestHeaders(configuredProvider.headers, {
+        "User-Agent": this.officialUserAgent,
+      });
+    }
     const apiKey = this.resolveApiKey(configuredProvider);
+    // 官方锁优先于供应商锁：Start Plan 上连供应商自带的 UA 也强制回官方。
+    const userAgentLock = forceOfficialUserAgent
+      ? ("official" as const)
+      : hasProviderUserAgent
+        ? ("provider" as const)
+        : undefined;
     return {
       providerConfig: {
         ...configuredProvider,
@@ -290,6 +333,7 @@ export class AiSdkModelExecution {
       supportsJsonSchemaOutput: input.supportsJsonSchemaOutput,
       // XCode fork：冻结该模型宣告的思考档位，请求期钳制要用（值域逐模型不同）。
       reasoningLevelValues: input.optionSpecs?.reasoningLevel.values,
+      ...(userAgentLock ? { userAgentLock } : {}),
     };
   }
 
@@ -299,7 +343,11 @@ export class AiSdkModelExecution {
     optionMaps: CompiledModelOptionMaps | undefined,
     optionValues: ModelOptionValues | undefined,
   ): AiSdkResolvedModel {
-    const providerConfig = applyModelRequestAuth(snapshot.providerConfig, requestAuth);
+    const providerConfig = applyModelRequestAuth(
+      snapshot.providerConfig,
+      requestAuth,
+      snapshot.userAgentLock,
+    );
     // Model 创建时的 Provider 事实必须被冻结在当前 binding 中。若按 providerId 缓存
     // factory，配置更新后创建的新 Model 会错误复用旧 Endpoint / Header / API Key。
     const rawRequestBodyCapture: RawRequestBodyCapture = {};
@@ -322,7 +370,7 @@ export class AiSdkModelExecution {
       modelId: snapshot.modelId,
       model: factory(snapshot.modelId.toString()),
       providerKind: providerConfig.kind,
-      providerOptions: providerConfig.providerOptions,
+      providerOptions: withProtocolReplayOptions(providerConfig, optionMaps, optionValues),
       rawRequestBodyCapture,
       requestObservations: this.requestSecurity,
       streamTiming,
@@ -345,7 +393,7 @@ export class AiSdkModelExecution {
     // SDK 会合并 factory 默认 header；必须在这里去掉静态来源，才能保证缺失时真正省略。
     const headers = withoutContextOwnedModelHeaders(providerConfig.headers);
     const networkTransport = observeProviderFetch(
-      this.resolveProviderTransport(providerId),
+      this.resolveProviderTransport(providerId, providerConfig),
       this.logger,
       providerId,
     );
@@ -371,7 +419,7 @@ export class AiSdkModelExecution {
         providerConfig.access.type !== "zhipu-account"
           ? (providerConfig.access.apiKey ?? undefined)
           : undefined,
-      fetch: providerTransport,
+      fetch: requestTransport,
       reasoningLevelValues,
     });
     const fetch = createProviderBusinessErrorFetch({
@@ -387,6 +435,14 @@ export class AiSdkModelExecution {
             fetch,
             maps: optionMaps,
             values: optionValues,
+            // MMSP 网关的模型列表没有输出上限元数据，超过上限时只回不透明的 400。
+            retryWithoutMaxOutputTokens: providerConfig.kind === "mmsp",
+            onMaxOutputTokensFallback: (droppedMaxOutputTokens) =>
+              this.logger?.warn("Upstream rejected max output tokens; retried without it", {
+                event: "model.max_output_tokens.fallback",
+                providerId,
+                maxOutputTokens: droppedMaxOutputTokens,
+              }),
           })
         : fetch;
 
@@ -426,6 +482,31 @@ export class AiSdkModelExecution {
         });
         return provider as LanguageModelFactory;
       }
+
+      case "mmsp": {
+        return createMmspProvider({
+          name: providerConfig.name ?? providerId,
+          baseURL: providerConfig.baseURL,
+          apiKey,
+          headers,
+          fetch: optionFetch,
+        }) as LanguageModelFactory;
+      }
+
+      case "google": {
+        // 鉴权沿用 SDK 默认的 x-goog-api-key；不加兼容 fetch，复用同一条 option map / 安全 / 路由链。
+        const provider = createGoogleGenerativeAI({
+          apiKey,
+          baseURL: providerConfig.baseURL,
+          fetch: optionFetch,
+          headers,
+        });
+        return (
+          providerConfig.providerOptions?.apiFormat === GOOGLE_INTERACTIONS_API_FORMAT
+            ? (modelId: string) => provider.interactions(modelId)
+            : (modelId: string) => provider(modelId)
+        ) as LanguageModelFactory;
+      }
     }
   }
 
@@ -433,24 +514,40 @@ export class AiSdkModelExecution {
     return providerConfig.apiKey;
   }
 
-  private resolveProviderTransport(providerId: string): ProviderFetch {
-    const current = this.providerTransports.get(providerId);
-    if (current) {
-      return current;
-    }
-    // 官方 Coding Plan 端点先替换为平台网关端点，再进入用户 HTTP 代理 fetch，
-    // httpProxy / noProxy 按实际发送地址判定。
-    const transport = createProviderTransportFetch({
+  private resolveProviderTransport(
+    providerId: string,
+    providerConfig: AiSdkProviderConfig,
+  ): ProviderFetch {
+    // helper 只能作为无代理/CA 时的底层传输；放在画像层会绕过池、全局代理和安全检查。
+    const helperPath = this.env[OPENCODE_FREE_TLS_HELPER_ENV]?.trim();
+    const directTransport =
+      this.baseTransport ??
+      (providerConfig.requestProfile === "opencode-free-tier" &&
+      helperPath &&
+      existsSync(helperPath)
+        ? createOpenCodeTlsHelperFetch(helperPath)
+        : undefined);
+    const globalTransport = createNetworkProxyFetch({
       caCertFile: this.network.caCertFile,
       env: this.env,
-      fetch: this.baseTransport,
+      fetch: directTransport,
       httpProxy: this.network.httpProxy,
       noProxy: this.network.noProxy,
     });
-    // 观测若放在底层 fetch 注入点，配置代理或 CA 时会被网络适配器绕过。
+    // 连接 id 是 host 选中的绑定键，不能被 JWT sub 或旧身份头覆盖。
+    const transport = createProviderProxyFetch({
+      binding: providerConfig.proxy ?? undefined,
+      providerId,
+      accountId: providerConfig.accountId ?? resolveProviderProxyAccountId(providerConfig),
+      caCertFile: this.network.caCertFile,
+      env: this.env,
+      fetch: globalTransport,
+      onResolvedEgress: (egress) =>
+        getCurrentModelInvocationContext()?.reportResolvedEgress?.(egress),
+    });
     const observedTransport = this.observeTransport?.(transport) ?? transport;
-    this.providerTransports.set(providerId, observedTransport);
-    return observedTransport;
+    // 官方网关及上层 endpoint routing 先改地址，noProxy 才能按实际 socket 目的地判定。
+    return createOfficialCodingPlanGatewayFetch({ env: this.env, fetch: observedTransport });
   }
 }
 
@@ -461,6 +558,15 @@ interface AiSdkModelSnapshot {
   readonly modelId: ModelId;
   /** XCode fork：该模型宣告的思考档位全集（OpenCode 画像按它钳制）。 */
   readonly reasoningLevelValues?: readonly string[];
+  /**
+   * XCode fork：快照里已经定死的 UA 及原因。请求期鉴权头里的 User-Agent 不得覆盖它：
+   * 账号材料的 source headers 和 Host 逐 attempt 回填的全局 UA 都晚于快照合并，
+   * 不拦会把官方 UA 冲成自定义值，或把供应商指纹换成全局值。
+   * - `official`：Start Plan / 官方网关强制官方 UA。此时采用 Host 下发的 `sourceUserAgent`
+   *   （版本是官方平台最新版本）；没有 Host 材料时沿用快照里启动时算出的官方值。
+   * - `provider`：供应商自带 UA（用户配置或内置指纹），任何请求期 UA 都不采用。
+   */
+  readonly userAgentLock?: "official" | "provider";
 }
 
 function toAiSdkProviderConfig(
@@ -487,25 +593,113 @@ function toAiSdkProviderConfig(
       return { kind: "openai", ...common };
     case "openai-chat-completions":
       return { kind: "openai-compatible", name: providerId, ...common };
+    case GOOGLE_INTERACTIONS_API_FORMAT:
+    case GOOGLE_GENERATIVE_AI_API_FORMAT:
+      return { kind: "google", ...common };
+    case "mmsp":
+      return { kind: "mmsp", ...common };
   }
   throw new Error(`Unsupported Provider API type: ${String(config.api.type)}`);
+}
+
+/**
+ * Responses 加密推理回传的请求选项，store 和 include 只在这里写，transform 和 SDK 读同一个对象。
+ * - 根因：不发 store 时上游按 store=true 处理，不返回加密推理；zcode 没有 previousResponseId，
+ *   下一轮只能丢掉 reasoning，所有模型的推理在工具步之间断开。改为无状态，下一轮由 transform
+ *   按 itemId 原样带回密文。
+ * - include 必须自己发：SDK 只给名单内模型（o1/o3/o4-mini/gpt-5*）自动补，gpt-6 等新模型不在名单里。
+ *   但非推理模型带 include 会被上游 400（Encrypted content is not supported with this model）。
+ *   推理映射本来就决定本次请求是否要推理，所以用同一份映射和本次档位求值：写了 reasoning 才补 include。
+ */
+function withProtocolReplayOptions(
+  providerConfig: AiSdkProviderConfig,
+  optionMaps: CompiledModelOptionMaps | undefined,
+  optionValues: ModelOptionValues | undefined,
+): Record<string, unknown> | undefined {
+  const providerOptions = providerConfig.providerOptions;
+  if (providerConfig.providerOptions?.apiFormat === GOOGLE_INTERACTIONS_API_FORMAT) {
+    return withGoogleInteractionsStatelessOptions(providerOptions);
+  }
+  if (providerConfig.kind !== "openai") return providerOptions;
+  const optionFragment = optionMaps && optionValues ? optionMaps.apply({}, optionValues) : {};
+  return {
+    ...providerOptions,
+    openai: {
+      ...asRecord(providerOptions?.openai),
+      store: false,
+      ...(asRecord(optionFragment.reasoning)
+        ? { include: [OPENAI_ENCRYPTED_REASONING_INCLUDE] }
+        : {}),
+    },
+  };
+}
+
+/**
+ * Interactions 强制无状态：SDK 默认不传 store，服务端会按 store=true 保存对话（付费 55 天、免费 1 天）；
+ * ZCode 自己持有完整历史，签名随 thought 块回放，所以固定 store=false，且从不传 previousInteractionId。
+ * 这是协议不变量，不进入模型配置；见 google-gemini-protocols.md §2。
+ */
+function withGoogleInteractionsStatelessOptions(
+  providerOptions: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  return {
+    ...providerOptions,
+    google: { ...asRecord(providerOptions?.google), store: false },
+  };
+}
+
+/** 请求期下发的官方 UA 只能是一个普通头值：控制字符或超长值一律不采用。 */
+const MAX_RUNTIME_USER_AGENT_LENGTH = 256;
+
+function resolveRuntimeOfficialUserAgent(
+  requestAuth: ModelRequestAuth,
+  userAgentLock: AiSdkModelSnapshot["userAgentLock"],
+): string | undefined {
+  if (userAgentLock !== "official" || !requestAuth.sourceUserAgent) return undefined;
+  const normalized = normalizeZCodeSourceHeaderValue(requestAuth.sourceUserAgent);
+  return normalized && normalized.length <= MAX_RUNTIME_USER_AGENT_LENGTH ? normalized : undefined;
 }
 
 function applyModelRequestAuth(
   providerConfig: AiSdkProviderConfig,
   requestAuth: ModelRequestAuth | undefined,
+  userAgentLock?: AiSdkModelSnapshot["userAgentLock"],
 ): AiSdkProviderConfig {
   if (!requestAuth) return providerConfig;
+  const officialUserAgent = resolveRuntimeOfficialUserAgent(requestAuth, userAgentLock);
   return {
     ...providerConfig,
     ...(requestAuth.apiKey ? { apiKey: requestAuth.apiKey } : {}),
     // zhipu-account 没有可反解的账号身份（见 AiSdkProviderConfig.accountId），
     // 连接级代理绑定只能靠宿主下发的 connectionId 命中。
     ...(requestAuth.connectionId ? { accountId: requestAuth.connectionId } : {}),
-    ...(requestAuth.headers
-      ? { headers: mergeModelRequestHeaders(providerConfig.headers, requestAuth.headers) }
+    // undefined 表示沿用冻结配置；null 是 host 明确清空绑定，不能用 ?? 吞掉。
+    ...(requestAuth.proxyBinding !== undefined ? { proxy: requestAuth.proxyBinding } : {}),
+    ...(requestAuth.headers || officialUserAgent
+      ? {
+          headers: mergeModelRequestHeaders(
+            providerConfig.headers,
+            // 快照已锁定 UA：鉴权头里的 UA 不参与（账号材料会带自定义 UA）。
+            userAgentLock
+              ? withoutHeader(requestAuth.headers ?? {}, "user-agent")
+              : requestAuth.headers,
+            // 官方网关采用 Host 下发的官方 UA：版本是官方平台最新版本，比 agent 启动时算的新。
+            officialUserAgent ? { "User-Agent": officialUserAgent } : undefined,
+          ),
+        }
       : {}),
   };
+}
+
+/** 大小写不敏感地摘掉一个头；没摘到任何键时原样返回，避免多余的对象拷贝。 */
+function withoutHeader(
+  headers: Record<string, string>,
+  name: string,
+): Record<string, string> {
+  if (!hasHeader(headers, name)) return headers;
+  return Object.fromEntries(
+    Object.entries(headers).filter(([key]) => key.toLowerCase() !== name),
+  );
 }
 
 // ============================================================
@@ -1215,8 +1409,7 @@ const CODEX_MASQUERADE_USER_AGENT = `${CODEX_MASQUERADE_UA_PREFIX}${CODEX_MASQUE
  * 协议：每进程一个请求。stdin 一行 JSON，stdout 先一行响应头 JSON，再是原始
  * 响应体（已解压）。这里把它包成标准 `Response`，body 保持流式，SSE 不被缓冲。
  *
- * 注意：helper 直连 opencode.ai，不经过 `createNetworkProxyFetch` 的全局代理；
- * 只在提供 helper 时启用（桌面端打包注入），缺省行为仍是普通 fetch。
+ * helper 由网络层装配为无代理/CA 时的直连 fallback；画像层只改写请求内容。
  */
 function createOpenCodeTlsHelperFetch(helperPath: string): ProviderFetch {
   return async (request, init) => {
@@ -1504,13 +1697,8 @@ export function createUpstreamRequestProfileFetch(input: {
 
   if (input.profile !== "opencode-free-tier") return input.fetch;
   const baseFetch = input.fetch;
-  // 桌面端会打包并注入 opencode-tls helper（复刻 Bun 的 TLS 指纹）。没有 helper
-  // 时（纯 CLI/远端 host）仍走普通 fetch —— 免费档可能返回 429，但真实 key 不受影响。
-  const tlsHelperPath = process.env[OPENCODE_FREE_TLS_HELPER_ENV]?.trim();
-  const tlsTransport =
-    tlsHelperPath && existsSync(tlsHelperPath)
-      ? createOpenCodeTlsHelperFetch(tlsHelperPath)
-      : baseFetch;
+  // TLS helper 在模型网络层作为直连 fallback 装配，画像不得另开绕过代理的传输。
+  const tlsTransport = baseFetch;
   // 临时诊断（ZCODE_PROFILE_DEBUG=1 时落盘请求/错误响应，定位上游 400 拒绝字段）。
   const debugEnabled = process.env.ZCODE_PROFILE_DEBUG === "1";
   const debugFile = debugEnabled ? join(tmpdir(), "xcode-profile-debug.log") : undefined;
@@ -1799,22 +1987,6 @@ async function consumeBusinessErrorResponseBodyBestEffort(response: Response): P
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
   }
-}
-
-/**
- * 模型请求出口：官方 Coding Plan 端点经 XCode 平台网关发送（做套餐权益校验等平台侧处理），
- * 其余 provider 直连；之后统一进入**全局** HTTP 代理 fetch，httpProxy / noProxy 按实际发送地址判定。
- * 官方端点与网关端点的对应关系见 official-coding-plan-gateway.ts。
- *
- * 注意：这里是**全局代理**路径（读 this.network.httpProxy），与供应商级代理池
- * createProviderProxyFetch（306 行那条，走 provider config 的 api.proxy）是两条独立链路，
- * 互不 fallback。全局没配就直连。
- */
-function createProviderTransportFetch(options: NetworkProxyFetchOptions): ProviderFetch {
-  return createOfficialCodingPlanGatewayFetch({
-    env: options.env,
-    fetch: createNetworkProxyFetch(options),
-  });
 }
 
 async function detectProviderBusinessError(
@@ -2178,6 +2350,31 @@ function providerSseFrameHasContent(frame: string, kind: AiSdkProviderKind): boo
     }
     return false;
   }
+  if (kind === "google") {
+    // generateContent：candidates[].content.parts[] 的文字或函数调用。
+    if (Array.isArray(body.candidates)) {
+      return body.candidates.some((candidate) => {
+        const parts = asRecord(asRecord(candidate)?.content)?.parts;
+        return (
+          Array.isArray(parts) &&
+          parts.some((part) => {
+            const record = asRecord(part);
+            return nonEmpty(record?.text) || asRecord(record?.functionCall) !== undefined;
+          })
+        );
+      });
+    }
+    // Interactions：step.delta 中的文字、思考摘要或函数参数。
+    if (body.event_type === "step.delta") {
+      const delta = asRecord(body.delta);
+      return (
+        nonEmpty(delta?.text) ||
+        nonEmpty(delta?.arguments) ||
+        (delta?.type === "thought_summary" && delta.content != null)
+      );
+    }
+    return false;
+  }
   if (kind === "openai") {
     return (
       (body.type === "response.output_text.delta" ||
@@ -2327,12 +2524,30 @@ function isHttpStatusCode(value: number): boolean {
   return Number.isInteger(value) && value >= 100 && value <= 599;
 }
 
+/**
+ * 上游业务码只可能是数字或短标识符（3007、1113、insufficient_quota 等）。
+ *
+ * 曾出现的问题：某个上游在 HTTP 499 响应体里带了 `code` 字段，内容是一段多行脚本，
+ * 原先只要是非空字符串就当作 providerCode，于是报错详情显示成 `provider_code=<整段脚本>`，
+ * 还会因为“非零码”被误判成业务错误。这里统一按码值形状过滤，不像码值的当作没有码，
+ * 让错误回到按 HTTP 状态码分类的通用路径。
+ */
+const PROVIDER_CODE_SHAPE = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+export function isProviderCodeShaped(value: string): boolean {
+  return PROVIDER_CODE_SHAPE.test(value);
+}
+
 function toProviderCode(value: unknown): ProviderCode | undefined {
   if (typeof value === "number" && Number.isFinite(value)) {
     return value;
   }
   if (typeof value === "string" && value.trim().length > 0) {
     const normalized = value.trim();
+    // 不像码值的字符串（如整段脚本）不能当 providerCode，原因见 model-execution.ts 的 isProviderCodeShaped。
+    if (!isProviderCodeShaped(normalized)) {
+      return undefined;
+    }
     return normalized.toUpperCase() === PROVIDER_BUSINESS_ERROR_WRAPPER_CODE
       ? undefined
       : normalized;

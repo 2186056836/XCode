@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   SessionEventType,
   ModelErrorCode,
@@ -221,4 +222,230 @@ describe.each(["stream", "generate"] as const)("%s empty context recovery identi
       await request("D", 20);
     },
   );
+});
+
+// 冻结 a129878ef5 的旧 strict 分支白名单，不能从当前 schema 动态生成。
+const legacyBaseKeys = [
+  "memoryEnabled",
+  "version",
+  "eventId",
+  "eventSeq",
+  "occurredAt",
+  "sessionId",
+  "sourceCommandId",
+  "turnId",
+  "kind",
+];
+const frozenLegacySchema = (keys: string[]) =>
+  z
+    .object(
+      Object.fromEntries([...legacyBaseKeys, ...keys].map((key) => [key, z.unknown().optional()])),
+    )
+    .strict();
+const legacyStarted = frozenLegacySchema([
+  "inputOrigin",
+  "modelName",
+  "modelProvider",
+  "executionKind",
+  "inputSource",
+  "backgroundSource",
+  "automationId",
+  "offPeakTaskId",
+  "offPeakRunType",
+  "taskTrigger",
+  "scheduledAt",
+]);
+const legacyUsage = frozenLegacySchema([
+  "requestId",
+  "providerId",
+  "modelId",
+  "providerKind",
+  "providerHostname",
+  "inputTokens",
+  "outputTokens",
+  "totalTokens",
+  "reasoningTokens",
+  "cacheReadTokens",
+  "cacheWriteTokens",
+]);
+
+describe("首响独立通知兼容旧 strict fact", () => {
+  it.each([
+    [true, "startNow", "direct"],
+    [false, "queue", "queued"],
+  ] as const)("首条=%s / %s 只放独立 admission", (isFirstMessage, admittedDelivery, sendMode) => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    const raw = event(
+      SessionEventType.TurnStarted,
+      { inputId: "command", isFirstMessage, intent: { admittedDelivery } },
+      1,
+    );
+    const wire = normalizer.normalize("parent", raw);
+    expect(legacyStarted.safeParse(wire).success).toBe(true);
+    expect(wire).not.toHaveProperty("isFirstMessage");
+    expect(wire).not.toHaveProperty("sendMode");
+    expect(normalizer.normalizeTurnAdmission("parent", raw)).toMatchObject({
+      sourceCommandId: "command",
+      isFirstMessage,
+      sendMode,
+    });
+    // 守护测试自身必须能识别本次审核发现的退化。
+    expect(legacyStarted.safeParse({ ...wire, isFirstMessage }).success).toBe(false);
+  });
+  it("guide 不映射 direct，缺事实不发空补充通知", () => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    const raw = event(
+      SessionEventType.TurnStarted,
+      { inputId: "c", intent: { admittedDelivery: "guide" } },
+      1,
+    );
+    normalizer.normalize("parent", raw);
+    expect(normalizer.normalizeTurnAdmission("parent", raw)).toBeNull();
+  });
+  it.each([undefined, 0, 9])("usage 旧格式不变，独立 metrics 保留 cache=%s", (cacheReadTokens) => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    const raw = event(
+      SessionEventType.ModelNetworkStatus,
+      {
+        type: "model_request_completed",
+        requestId: "r",
+        providerId: "p",
+        modelId: "m",
+        transport: "http",
+        attempt: 1,
+        maxAttempts: 2,
+        durationMs: 10,
+        querySource: "main_turn",
+        usage: { inputTokens: 12, cacheReadTokens },
+      },
+      1,
+    );
+    normalizer.normalize("parent", raw);
+    const metrics = normalizer.normalizeModelRequestMetrics("parent", raw);
+    expect(metrics).toMatchObject({ requestId: "r", inputTokens: 12 });
+    if (cacheReadTokens === undefined) expect(metrics).not.toHaveProperty("cacheReadTokens");
+    else expect(metrics?.cacheReadTokens).toBe(cacheReadTokens);
+    const wire = normalizer.normalize(
+      "parent",
+      event(
+        SessionEventType.ModelComplete,
+        { querySource: "main_turn", usage: { inputTokens: 12, cacheReadTokens } },
+        2,
+      ),
+    );
+    expect(legacyUsage.safeParse(wire).success).toBe(true);
+    expect(wire).not.toHaveProperty("ttftInputTokens");
+    expect(wire).not.toHaveProperty("ttftCachedInputTokens");
+    expect(legacyUsage.safeParse({ ...wire, ttftInputTokens: 12 }).success).toBe(false);
+  });
+  it("metrics 沿用 cacheTokens 回退并保留 input 缺失", () => {
+    const n = new ConversationTelemetryFactNormalizer();
+    const raw = event(
+      SessionEventType.ModelNetworkStatus,
+      {
+        type: "model_request_completed",
+        requestId: "r",
+        providerId: "p",
+        modelId: "m",
+        durationMs: 10,
+        usage: { cacheTokens: 9 },
+      },
+      1,
+    );
+    const fact = n.normalizeModelRequestMetrics("parent", raw);
+    expect(fact).toMatchObject({ cacheReadTokens: 9 });
+    expect(fact).not.toHaveProperty("inputTokens");
+  });
+});
+
+describe("失败轮归因独立通知（turn.failure）", () => {
+  const turnError = (attribution: Record<string, unknown> | undefined, inputId?: string) =>
+    event(
+      SessionEventType.TurnError,
+      {
+        turnPhase: "model",
+        ...(inputId ? { inputId } : {}),
+        error: {
+          type: "unknown_error",
+          code: "model_request_failed",
+          message: "Model request failed.",
+          ...(attribution ? { attribution } : {}),
+        },
+      },
+      2,
+    );
+
+  it("从 attribution 取 reason / HTTP 状态码 / 供应商码，终态事实不带这些字段", () => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    normalizer.normalize("parent", event(SessionEventType.TurnStarted, { inputId: "c1" }, 1));
+    const raw = turnError(
+      { source: "provider", reason: "auth_failed", statusCode: 401, providerErrorCode: "1113" },
+      "c1",
+    );
+    // 必须先于 normalize：normalize 处理 TurnError 会清掉轮次映射。
+    const failure = normalizer.normalizeTurnFailure("parent", raw);
+    const terminal = normalizer.normalize("parent", raw);
+    expect(failure).toEqual({
+      version: 1,
+      kind: "turn.failure",
+      eventId: String(raw.id),
+      eventSeq: 2,
+      occurredAt: expect.any(Number),
+      sessionId: "parent",
+      turnId: "turn",
+      sourceCommandId: "c1",
+      errorReason: "auth_failed",
+      errorStatusCode: 401,
+      providerErrorCode: "1113",
+    });
+    expect(terminal).toMatchObject({ kind: "turn.terminal", eventId: String(raw.id) });
+    expect(terminal).not.toHaveProperty("errorReason");
+    expect(terminal).not.toHaveProperty("errorStatusCode");
+    expect(terminal).not.toHaveProperty("providerErrorCode");
+  });
+
+  it("没有 inputId 时用轮次映射取 sourceCommandId", () => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    normalizer.normalize("parent", event(SessionEventType.TurnStarted, { inputId: "c2" }, 1));
+    expect(
+      normalizer.normalizeTurnFailure("parent", turnError({ reason: "empty_model_response" })),
+    ).toMatchObject({ sourceCommandId: "c2", errorReason: "empty_model_response" });
+  });
+
+  it.each([
+    ["没有 attribution", undefined],
+    ["只有 source 等其他字段", { source: "network", retryable: true }],
+    [
+      "取值不合规",
+      { reason: "Not A Reason", statusCode: 1000, providerErrorCode: "has space / slash" },
+    ],
+    ["状态码不是整数", { statusCode: 401.5 }],
+  ])("%s 时不发送归因通知", (_name, attribution) => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    expect(normalizer.normalizeTurnFailure("parent", turnError(attribution, "c3"))).toBeNull();
+  });
+
+  it("只放行合规的那部分字段", () => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    const failure = normalizer.normalizeTurnFailure(
+      "parent",
+      turnError(
+        { reason: "network_error", statusCode: 42, providerErrorCode: "x".repeat(65) },
+        "c4",
+      ),
+    );
+    expect(failure).toMatchObject({ errorReason: "network_error" });
+    expect(failure).not.toHaveProperty("errorStatusCode");
+    expect(failure).not.toHaveProperty("providerErrorCode");
+  });
+
+  it("非 TurnError 事件不产生归因通知", () => {
+    const normalizer = new ConversationTelemetryFactNormalizer();
+    expect(
+      normalizer.normalizeTurnFailure(
+        "parent",
+        event(SessionEventType.TurnComplete, { resultType: "cancelled", inputId: "c5" }, 2),
+      ),
+    ).toBeNull();
+  });
 });

@@ -35,5 +35,9 @@ export async function refreshOffPeakRequestAuth(params: {
     ...auth,
     apiKeyId: result.requestAuth.apiKeyId,
     headers: { ...headers, "X-Coding-Plan-Api-Key": result.requestAuth.apiKey },
+    // 官方网关的 UA 由 Host 逐 attempt 给出最新版本（没有则沿用派发时的值）。
+    ...(result.requestAuth.sourceUserAgent
+      ? { sourceUserAgent: result.requestAuth.sourceUserAgent }
+      : {}),
   };
 }

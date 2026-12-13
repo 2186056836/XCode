@@ -8,6 +8,7 @@ import { DEV_HELPER_APP_NAME, HELPER_APP_NAME } from "@zcode/zcode-cua/broker/he
 import {
   OPENCODE_FREE_TLS_HELPER_ENV,
   ZCODE_APP_VERSION_ENV,
+  ZCODE_USER_AGENT_ENV,
   ZCODE_BUILD_COMMIT_ID_ENV,
   ZCODE_AGENT_RUNTIME,
   ZCODE_COMMIT,
@@ -421,6 +422,39 @@ function resolveBundledRuntimeToolBinaryPath(
   return candidates.find((candidate) => existsSync(candidate));
 }
 
+/** 预装工具的 Windows 入口 shim；其他平台没有。规格见 docs/preinstalled-tools/windows-entry-shim.md。 */
+export function resolvePreinstalledEntryShimPath(): string | undefined {
+  if (process.platform !== "win32") return undefined;
+  const shimName = "zcode-preinstalled-entry-shim.exe";
+  const platformKey = resolvePlatformKeyForPackagedApp();
+  // 根因：桌面 E2E 从 .e2e-cache/<run>/app 运行 Main，只按 import.meta.dirname 推算找不到 shim，
+  // 预装进程因此写不了入口。与 Agent 二进制相同，开发态再按 cwd 查找 bundled-tools。
+  const candidates = [
+    isElectronAppPackaged()
+      ? join(process.resourcesPath, "preinstalled-entry-shim", shimName)
+      : null,
+    // E2E 的运行目录携带独立副本，必须先于 cwd 共享缓存，避免后续构建改写读取源。
+    join(
+      import.meta.dirname,
+      "../../bundled-tools",
+      platformKey,
+      "preinstalled-entry-shim",
+      shimName,
+    ),
+    join(process.cwd(), "bundled-tools", platformKey, "preinstalled-entry-shim", shimName),
+    join(
+      process.cwd(),
+      "packages",
+      "desktop",
+      "bundled-tools",
+      platformKey,
+      "preinstalled-entry-shim",
+      shimName,
+    ),
+  ].filter((candidate): candidate is string => Boolean(candidate));
+  return candidates.find((candidate) => existsSync(candidate));
+}
+
 function resolveBundledLarkCliBinaryPath(): string | undefined {
   return resolveBundledRuntimeToolBinaryPath("lark-cli", "lark-cli");
 }
@@ -494,7 +528,10 @@ export function resolveDynamicWorkflowModeHostEnv(options: {
   return {};
 }
 
-export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>) {
+export function buildHostProcessEnv(
+  hostProcessLocalEnv: Record<string, string>,
+  options: { customUserAgent?: string } = {},
+) {
   const glmBinaryPath = resolveBundledGlmBinaryPath();
   const larkCliBinaryPath = resolveBundledLarkCliBinaryPath();
   const resolvedGlmBinaryPath = resolveHostProcessBinaryEnv(
@@ -589,6 +626,11 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
     // 模型请求默认 header 由 agent 进程构造，过去只继承 shell env 导致桌面启动时拿不到 app 版本。
     // 这里从 main 进程显式下发，agent 子进程继承 host env 后即可稳定写入请求 header。
     [ZCODE_APP_VERSION_ENV]: ZCODE_VERSION,
+    // 自定义 UA 由设置页写入 setting.json；Main 启动时读取后传给 Host/Agent。
+    // 空值不注入，Agent 回落到官方 ZCode/<版本>。
+    ...(options.customUserAgent?.trim()
+      ? { [ZCODE_USER_AGENT_ENV]: options.customUserAgent.trim() }
+      : {}),
     // Telemetry 的构建身份必须来自 Desktop 编译期元数据，不能让 Agent 在运行时读取
     // 工作树或根据安装路径猜测；否则同一产品版本的不同修复包无法在 ARMS 中区分。
     [ZCODE_BUILD_COMMIT_ID_ENV]: ZCODE_COMMIT,

@@ -125,6 +125,10 @@ export interface ZCodeProtocolSessionRecord {
   memoryEnabled: boolean;
   nativeSearchEnhancementsEnabled: boolean;
   toolSearchMode: AppToolSearchMode;
+  /** 创建或冷恢复时从 Host 读一次；fork 与旁路会话沿用父记录。 */
+  totalTokensReminderEnabled: boolean;
+  /** Agent 是否总在后台运行；创建或冷恢复时从 Host 读一次，fork 与旁路会话沿用父记录。 */
+  agentAlwaysBackgroundEnabled: boolean;
   modelContextBudgetStrategy: ZCodeModelContextBudgetStrategy;
   /** XCode fork：物化时固化的自定义 system 消息；fork/子会话经 inherit 分支继承。 */
   customSystemMessages?: SessionCustomSystemMessages;

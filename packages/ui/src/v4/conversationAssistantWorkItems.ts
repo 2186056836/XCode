@@ -132,10 +132,23 @@ export function buildAssistantWorkRenderItems(
   return items;
 }
 
+type AssistantSummaryToolCategory = "explore" | "run" | "change" | "session" | null;
+// 流式尾行更新时，分组、统计和图标曾反复适配并分类所有历史工具。
+// 工具行不可变，按对象复用派生结果；新行对象重新计算，旧行释放后不被缓存保留。
+const summaryCategoryByRow = new WeakMap<ToolCallRow, AssistantSummaryToolCategory>();
+
 export function getAssistantSummaryToolCategory(
   row: AssistantWorkRow,
-): "explore" | "run" | "change" | "session" | null {
+): AssistantSummaryToolCategory {
   if (row.kind !== "toolCall" || row.status === "pendingApproval") return null;
+  const cached = summaryCategoryByRow.get(row);
+  if (cached !== undefined) return cached;
+  const category = resolveAssistantSummaryToolCategory(row);
+  summaryCategoryByRow.set(row, category);
+  return category;
+}
+
+function resolveAssistantSummaryToolCategory(row: ToolCallRow): AssistantSummaryToolCategory {
   const tool = toolCallRowToLegacyNode(row).toolCall;
   // 复用专用 renderer 的名字判定，避免 snake_case workflow 被通用 list/search 归类吞掉。
   if (Object.values(workflowToolNames).some((matches) => matches(tool))) return null;
@@ -153,6 +166,26 @@ export function getAssistantSummaryToolCategory(
   return null;
 }
 
+/** 摘要项 = 思考或已归类的工具行；子智能体行、正文与未归类工具是分组边界。 */
+export function isAssistantSummaryItem(item: ConversationAssistantWorkRenderItem): boolean {
+  return (
+    item.kind !== "agentToolCall" &&
+    (item.row.kind === "reasoning" || getAssistantSummaryToolCategory(item.row) !== null)
+  );
+}
+
+/**
+ * 运行中的轮次把「单项摘要」也提前套上分组：单项直出与多项折叠组头之间的切换会让过程区高度
+ * 来回跳。边界项（正文、子智能体行、未归类工具）永远只有自己一项，套分组只会得到一个回退成
+ * 「思考」的组头，运行中照旧直出。
+ */
+export function shouldGroupSingleAssistantSummary(
+  item: ConversationAssistantWorkRenderItem,
+  running: boolean,
+): boolean {
+  return running && isAssistantSummaryItem(item);
+}
+
 /** 正文、Workflow、Subagent 与未归类工具是边界；不重新拼接真实工具关系。 */
 export function groupConsecutiveAssistantSummaries(
   items: readonly ConversationAssistantWorkRenderItem[],
@@ -160,10 +193,7 @@ export function groupConsecutiveAssistantSummaries(
   const groups: { key: string; items: ConversationAssistantWorkRenderItem[] }[] = [];
   let current: (typeof groups)[number] | undefined;
   for (const item of items) {
-    const summary =
-      item.kind !== "agentToolCall" &&
-      (item.row.kind === "reasoning" || getAssistantSummaryToolCategory(item.row) !== null);
-    if (!summary) {
+    if (!isAssistantSummaryItem(item)) {
       groups.push({ key: item.key, items: [item] });
       current = undefined;
       continue;

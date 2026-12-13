@@ -120,7 +120,7 @@ Default light and dark CSS variables still exist as fallback foundations, but ne
 
 ### Border colors
 
-- **Desktop Resize Handle**: `--color-resize-handle` uses sky-500 in light themes and sky-400 in dark themes. Use only for desktop workspace resize indicators; retain the existing geometry and interaction states.
+- **Desktop Resize Handle**: `--color-resize-handle` uses sky-500 in light themes and sky-400 in dark themes. Use for desktop workspace resize indicators and the running conversation back-to-bottom sweep; retain the existing geometry and interaction states.
 
 - **Voice Input Recording**: `--color-voice-input-surface` (sky-100 `#e0f2fe` in light themes, sky-950 `#082f49` in dark themes) and `--color-voice-input-wave` (sky-600 `#0284c7` light, sky-300 `#7dd3fc` dark). The tokens hold these hex values directly, because Tailwind 4's oklch sky palette renders slightly different colors. Use only for the composer voice input recording pill: the surface fills the pill, the wave colors the level bars and the stop square.
 
@@ -136,6 +136,8 @@ Default light and dark CSS variables still exist as fallback foundations, but ne
 
 ### Semantic feedback colors
 
+- **Workspace Admission Unread**: `--color-workspace-admission-unread`
+  Use for the Hook and MCP pending-review unread dots: sky-500 in light themes and sky-400 in dark themes. Keep this reminder accent independent of the monochrome brand color.
 - **Success**: `--color-success` with `--color-success-foreground`
 - **Warning**: `--color-warning` with `--color-warning-foreground`
 - **Destructive**: `--color-destructive` with `--color-destructive-foreground`
@@ -247,7 +249,7 @@ currently mapped to `--color-tag`.
 - Never replace semantic tokens with ad hoc values like `text-white/60`, `border-white/10`, or arbitrary neutral alpha fills.
 
 - `DesktopWindowFrame` uses `bg-background-alt` on macOS desktop. Windows, Linux, and Web keep `bg-background-win-alt`; child surface colors remain independent.
-- Linux desktop uses a `16px` outer window-shell radius around the `12px` workspace panels and their `4px` outer inset. Keep the shell radius and compositor clip path equal; maximized windows use `0px`.
+- Linux desktop uses a `16px` outer window-shell radius around the `12px` workspace panels and their `4px` outer inset. Keep the shell radius and compositor clip path equal; maximized windows use `0px`. Apply the clip path only while the window is being moved or resized (`window-transforming`): a permanent clip path makes the shell a stacking context, so overlays portalled to `body` (the composer model menu's dismiss layer at z-19) cover the whole composer.
 
 ### Lucide 前景透明度
 
@@ -578,6 +580,7 @@ Recommended elevation levels:
 - **Base**: no shadow, structure comes from background contrast
 - **Surface**: very subtle border-led separation
 - **Overlay**: `shadow-md` for menus, popovers, dialogs
+- **Composer status panels**: use `--shadow-status-panel` for a soft, broadly diffused shadow without a heavy bottom edge; retain it while the panel has focus.
 - **Attention**: `shadow-lg` only for toast, important floating cards, or rare emphasized panels
 
 Depth rules:

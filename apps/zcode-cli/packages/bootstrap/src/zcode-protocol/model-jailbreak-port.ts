@@ -59,5 +59,36 @@ export function createProtocolModelJailbreakPort(
         }),
       );
     },
+    async saveCustomTemplate(template) {
+      return toSnapshot(
+        await request(zcodeProtocolMethods.modelJailbreakSaveCustomTemplate, { template }),
+      );
+    },
+    async deleteCustomTemplate(templateId) {
+      return toSnapshot(
+        await request(zcodeProtocolMethods.modelJailbreakDeleteCustomTemplate, { templateId }),
+      );
+    },
+    async getTemplate(templateId) {
+      return toSnapshot(
+        await request(zcodeProtocolMethods.modelJailbreakGetTemplate, { templateId }),
+      );
+    },
+    async setBuiltinOverride(input) {
+      return toSnapshot(
+        await request(zcodeProtocolMethods.modelJailbreakSetBuiltinOverride, {
+          templateId: input.templateId,
+          ...(input.cliPrefix !== undefined ? { cliPrefix: input.cliPrefix } : {}),
+          ...(input.messages
+            ? { prefill: { enabled: true, messages: input.messages } }
+            : {}),
+        }),
+      );
+    },
+    async clearBuiltinOverride(templateId) {
+      return toSnapshot(
+        await request(zcodeProtocolMethods.modelJailbreakClearBuiltinOverride, { templateId }),
+      );
+    },
   };
 }

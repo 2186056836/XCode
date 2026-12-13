@@ -5,10 +5,13 @@ import type {
 } from "@zcode/adapters/model";
 import type { ProviderEndpointRoutingPort } from "@zcode/contracts";
 import {
+  officialSourceUserAgent,
+  resolveSourceUserAgent,
   resolveRuntimeZCodeEnv,
   resolveRuntimeZCodeEndpointOrigin,
   ZCODE_APP_VERSION_ENV,
   ZCODE_CLIENT_LANGUAGE_ENV,
+  ZCODE_USER_AGENT_ENV,
 } from "@zcode/shared";
 import {
   createRuntimePlatformHeaders,
@@ -31,6 +34,8 @@ export function createRuntimeAiSdkModelExecutionConfig(
   const network = normalizeAiSdkNetworkConfig(options.network);
   return {
     defaultHeaders: buildCliZCodeSourceHeaders(env, options),
+    // Start Plan 模型请求在 adapter 里要强制回官方 UA；单独携带未自定义的官方值。
+    officialUserAgent: officialSourceUserAgent(resolveAppVersionForHeaders(env, options)),
     env,
     ...(network ? { network } : {}),
     ...(options.endpointRoutingPort ? { endpointRoutingPort: options.endpointRoutingPort } : {}),
@@ -56,11 +61,16 @@ export function buildCliZCodeSourceHeaders(
   const appVersion = resolveAppVersionForHeaders(env, options);
   const locale = resolveClientLanguageForHeaders(env);
   const timezone = normalizePrintableHeaderValue(Intl.DateTimeFormat().resolvedOptions().timeZone);
-  // 线上 wire 头名必须保持官方 X-ZCode-*/ZCode 品牌（服务器风控按官方指纹校验，
-  // 换肤头名/UA 会被判 unusual activity 拒单）；fork 只换符号名，不改线上头名。
+  // 全局默认 UA 可被 ZCODE_USER_AGENT 覆盖；Start Plan 模型请求由 adapter 强制回官方值。
+  const userAgent = resolveSourceUserAgent({
+    customUserAgent: env[ZCODE_USER_AGENT_ENV],
+    appVersion,
+  });
+  // 线上 wire 头名必须保持官方 X-ZCode-* 品牌（服务器风控按官方指纹校验，换肤头名会被判
+  // unusual activity 拒单）；UA 的例外只有 Start Plan 及其官方网关端点。
   return {
     "HTTP-Referer": resolveRuntimeZCodeEndpointOrigin(env),
-    "User-Agent": `ZCode/${appVersion ?? "unknown"}`,
+    "User-Agent": userAgent,
     ...(appVersion ? { "X-ZCode-App-Version": appVersion } : {}),
     "X-Title": `Z Code@${sourceTitle}`,
     "X-Release-Channel": resolveRuntimeZCodeEnv(env),

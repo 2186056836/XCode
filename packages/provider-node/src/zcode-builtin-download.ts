@@ -1,6 +1,10 @@
 import { z } from "zod";
+import {
+  resolveClientConfigRefreshIntervalMs,
+  resolveOptionalZCodeAuthorization,
+  type ZCodeJwtTokenResolver,
+} from "@zcode/shared";
 import { decodeZCodeBuiltinRelease, type ZCodeBuiltinRelease } from "./zcode-builtin-release.js";
-import { resolveOptionalZCodeAuthorization, type ZCodeJwtTokenResolver } from "@zcode/shared";
 
 const clientConfigSchema = z
   .object({
@@ -35,21 +39,26 @@ export interface ZCodeBuiltinDownloadOptions {
   readonly platform: string;
   readonly request: (url: string | URL, init: RequestInit) => Promise<Response>;
   readonly signal?: AbortSignal;
+  readonly resolveXcodeJwtToken?: ZCodeJwtTokenResolver;
+  /** 第一跳下发的地址与它相同时不请求 CDN；何时需要兜底重下由调用方决定。 */
+  readonly reuseUrl?: string;
 }
 
-export interface ZCodeBuiltinDownloadOptions {
-  readonly endpointOrigin: string;
-  readonly appVersion: string;
-  readonly platform: string;
-  readonly request: (url: string | URL, init: RequestInit) => Promise<Response>;
-  readonly signal?: AbortSignal;
-  readonly resolveXcodeJwtToken?: ZCodeJwtTokenResolver;
-}
+/** 每种结果都带第一跳下发的刷新间隔，供同步器排下一轮。 */
+export type ZCodeBuiltinDownloadResult =
+  | {
+      readonly kind: "release";
+      readonly release: ZCodeBuiltinRelease;
+      readonly url: string;
+      readonly refreshIntervalMs: number;
+    }
+  | { readonly kind: "not-modified"; readonly url: string; readonly refreshIntervalMs: number }
+  | { readonly kind: "missing"; readonly refreshIntervalMs: number };
 
 /** App/CLI 共用下载边界。总预算包含两次请求正文，不依赖 ApiClient 的响应头超时。 */
 export async function downloadZCodeBuiltinRelease(
   options: ZCodeBuiltinDownloadOptions,
-): Promise<ZCodeBuiltinRelease | null> {
+): Promise<ZCodeBuiltinDownloadResult> {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -67,10 +76,16 @@ export async function downloadZCodeBuiltinRelease(
     url.searchParams.set("platform", options.platform);
     const authorization = await resolveOptionalZCodeAuthorization(options.resolveXcodeJwtToken);
     const payload = clientConfigSchema.parse(await readJson(url, authorization));
+    // 间隔与地址各自校验：间隔写错只回落默认值，不能让整次 Built-in 刷新失败。
+    const refreshIntervalMs = resolveClientConfigRefreshIntervalMs(payload.data.configs);
     const downloadUrl = payload.data.configs.builtin_provider_config_json;
-    if (downloadUrl === undefined) return null;
+    if (downloadUrl === undefined) return { kind: "missing", refreshIntervalMs };
+    if (downloadUrl === options.reuseUrl) {
+      return { kind: "not-modified", url: downloadUrl, refreshIntervalMs };
+    }
     stage = "cdn";
-    return decodeZCodeBuiltinRelease(await readJson(new URL(downloadUrl)));
+    const release = decodeZCodeBuiltinRelease(await readJson(new URL(downloadUrl)));
+    return { kind: "release", release, url: downloadUrl, refreshIntervalMs };
   } catch (error) {
     // 不能把带 query 的 URL、响应正文或 Schema 输入（可能含凭据）交给上层日志。
     const reason = signal.aborted

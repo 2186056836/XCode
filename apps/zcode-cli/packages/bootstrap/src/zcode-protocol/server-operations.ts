@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve } from "node:path";
-import { classifyLocalSessionDirectory } from "@zcode/adapters/config";
+import { classifyLocalSessionDirectory, resolveManagedWorktreeRoots } from "@zcode/adapters/config";
 import { resolveModelSelectionAtAdmission } from "../zcode-protocol-v4/commands/input-admission.js";
 import { subscribeSessionContextComposition } from "./context-composition/index.js";
 
@@ -28,7 +28,11 @@ import {
 } from "../zcode-protocol-v4/commands/prompt-turn.js";
 import { createModelExecutionContext } from "./model-execution.js";
 import type { SendInputOptions } from "../app/types.js";
-import { repairPersistedRemoteSessionPaths, type TurnAttachment } from "@zcode/core";
+import {
+  repairPersistedRemoteSessionPaths,
+  resolveRemoteWorkspaceExecutionPath,
+  type TurnAttachment,
+} from "@zcode/core";
 import {
   CoreErrorType,
   SESSION_ENTRY_TARGET_COMPLETION_VERIFICATION,
@@ -56,6 +60,7 @@ import {
   type TurnId,
   type UsageStorePort,
   type WorkspaceId,
+  WINDOWS_CMD_SHELL_DISPLAY_NAME,
 } from "@zcode/contracts";
 import {
   subagentRuntimeConfigSchema,
@@ -160,9 +165,11 @@ import {
 import { createConfig, resolvePath } from "@zcode/adapters/config";
 import {
   collectSubagentChildSessionIds,
+  collectSubagentParentMessageIds,
   loadPreviousRuntimeRunMetadata,
   paginateEndedSubagents,
   projectSessionSubagents,
+  resolveSubagentLeftoverInput,
 } from "./subagent-session-query.js";
 import { runSessionModelConfigMutation } from "../zcode-protocol-v4/model-config-mutation.js";
 import { resolveDynamicWorkflowRuntimeGate } from "./dynamic-workflow-policy.js";
@@ -211,6 +218,8 @@ interface SessionStartupPreferences {
   modelContextBudgetStrategy: ZCodeModelContextBudgetStrategy;
   nativeSearchEnhancementsEnabled: boolean;
   toolSearchMode: AppToolSearchMode;
+  totalTokensReminderEnabled: boolean;
+  agentAlwaysBackgroundEnabled: boolean;
   resolveInitialBashShellSelection: () => Promise<ExecutionShellSelection | undefined>;
 }
 
@@ -1562,11 +1571,15 @@ export async function activateSessionRuntime(
   // V4 历史会话冷订阅只传 sessionId 时按存储重建：远端会话若仅用目录重建 workspace，
   // identity 会退化成 path key，无法命中按 workspaceID 隔离的 provider registry。
   // Host 携带本地 workspace 时只取它的身份，执行路径仍用存储的 cwd（受管 worktree 任务）。
-  const workspace = resolveResumeWorkspaceRef(params.workspace, {
-    ...(session.workspaceID ? { workspaceID: String(session.workspaceID) } : {}),
-    ...(session.path ? { path: session.path } : {}),
-    directory: session.directory,
-  });
+  const workspace = resolveResumeWorkspaceRef(
+    params.workspace,
+    {
+      ...(session.workspaceID ? { workspaceID: String(session.workspaceID) } : {}),
+      ...(session.path ? { path: session.path } : {}),
+      directory: session.directory,
+    },
+    { managedRoots: await resolveManagedWorktreeRoots(context.deps.env) },
+  );
   let persistedMessages =
     options.persistedMessages ?? (await readPersistedSessionMessages(context, params.sessionId));
   const mode = derivePersistedSessionMode(persistedMessages);
@@ -1794,23 +1807,39 @@ async function isSameSessionWorkspacePath(
       resolve(storedPath) === resolve(workspace.workspacePath))
   )
     return true;
-  if (workspace.workspaceIdentity?.trim() || workspace.workspaceKey.startsWith("remote:"))
-    return false;
-  // 受管 worktree 的 cwd 不等于项目 workspace；本地 workspace 的 key 就是项目目录。存储的 cwd 与
-  // 请求的执行路径都要按统一归属判定证明属于该项目，不能取消归属校验或把任意不同目录视为合法的
-  // 冷恢复/激活请求。
+  // 受管 worktree 的 cwd 不等于项目 workspace（本地与远程相同，docs/git/worktree.md §3.13）。项目目录
+  // 取 workspace 身份：本地 key 就是项目目录；远程 identity 中的路径是这台机器（远端）上的项目目录，
+  // 不能用可能已换成 cwd 的 workspacePath。存储的 cwd 与请求的执行路径都要按统一归属判定证明属于该项目，
+  // 不能取消归属校验或把任意不同目录视为合法的冷恢复/激活请求；无法解析的远程 identity 一律拒绝。
+  const projectDirectory = workspaceProjectDirectory(workspace);
+  if (!projectDirectory) return false;
   return (
     (await isLocalSessionDirectoryInWorkspace(
       context,
       { directory: storedPath, ...(projectID ? { projectID } : {}) },
-      workspace.workspaceKey,
+      projectDirectory,
     )) &&
     (await isLocalSessionDirectoryInWorkspace(
       context,
       { directory: workspace.workspacePath },
-      workspace.workspaceKey,
+      projectDirectory,
     ))
   );
+}
+
+/**
+ * workspace 的项目目录：本地为 key；远程为 identity 中的路径在本机的执行路径；无法解析时为 null。
+ * 修复原因：合并 staging 后，identity 中的 /C:/ 规定只是跨端表示（Windows 执行端还原为 C:\，
+ * docs/remote/server-remote-workspace-connection.md）。这里曾直接返回 identity 路径，Windows 远端
+ * worktree 任务冷恢复时，worktree 映射回的源仓库 C:\… 与 /C:/… 不等，归属判定失败。
+ */
+function workspaceProjectDirectory(workspace: ZCodeWorkspaceRef): string | null {
+  const identity =
+    workspace.workspaceIdentity?.trim() ||
+    (workspace.workspaceKey.startsWith("remote:") ? workspace.workspaceKey : "");
+  if (!identity) return workspace.workspaceKey;
+  const remote = parseRemoteWorkspaceIdentity(identity);
+  return remote ? resolveRemoteWorkspaceExecutionPath(remote.workspacePath) : null;
 }
 
 async function resolvePersistedDirectorySession(
@@ -1942,12 +1971,14 @@ export async function listSessionSubagents(
   context: ZCodeProtocolAgentServerContext,
   rawParams: unknown,
   persistedMessages?: MessageWithParts[],
+  includeAllEnded = false,
 ) {
   const params = parseParams(zcodeSessionSubagentsParamsSchema, rawParams ?? {});
   const store = context.deps.sessionStore;
   const liveParent = context.sessions.get(params.sessionId);
   if (!store) {
     return {
+      parentMessageIdsByChildId: undefined as Record<string, string[]> | undefined,
       revision: liveParent?.stateRevision ?? 0,
       childSessionIds: [],
       running: [],
@@ -1997,12 +2028,14 @@ export async function listSessionSubagents(
   const parentProjection = liveParent
     ? await liveParent.app.runtime.getProjection().catch(() => undefined)
     : undefined;
-  const runtimeStartedAt = performance.timeOrigin;
+  // 是否为上一代 runtime 的遗留按父会话 runtime 的登记表判断，不按进程启动时间：同一进程里父会话
+  // runtime 被常驻池回收后重建时，启动时间在本进程启动之后，按时间会漏判。所以这里预读全部后台启动的
+  // Agent 的 metadata.json。
+  const leftoverInput = resolveSubagentLeftoverInput(liveParent?.app.runtime);
   const previousRuntimeRunMetadata = await loadPreviousRuntimeRunMetadata({
     parentSession,
     messages,
     parentEvents,
-    runtimeStartedAt,
     // 与 create-app 写入时同一目录规则；只有 launch ACK 不带 output_file 时才解析配置。
     resolveOutputRootDir: () => {
       try {
@@ -2035,7 +2068,7 @@ export async function listSessionSubagents(
     ),
     ...(parentProjection ? { parentProjection } : {}),
     ...(parentEvents.length > 0 ? { parentEvents } : {}),
-    runtimeStartedAt,
+    ...leftoverInput,
     previousRuntimeRunMetadata,
   });
   const ended = paginateEndedSubagents(projection.ended, {
@@ -2043,13 +2076,22 @@ export async function listSessionSubagents(
     limit: params.endedLimit,
   });
   return {
+    ...(includeAllEnded
+      ? {
+          parentMessageIdsByChildId: collectSubagentParentMessageIds(
+            parentSession,
+            messages,
+            parentEvents,
+          ),
+        }
+      : {}),
     revision: projection.revision,
     childSessionIds: persistedChildren.map((entry) => entry.childSessionId),
     running: projection.running,
     ended: {
       total: projection.ended.length,
-      items: ended.items,
-      ...(ended.nextCursor ? { nextCursor: ended.nextCursor } : {}),
+      items: includeAllEnded ? projection.ended : ended.items,
+      ...(!includeAllEnded && ended.nextCursor ? { nextCursor: ended.nextCursor } : {}),
     },
   };
 }
@@ -2118,11 +2160,12 @@ export async function readSession(context: ZCodeProtocolAgentServerContext, rawP
   });
   record.deliveryKind = params.deliveryKind ?? record.deliveryKind;
   const result = await snapshot(context, record, undefined, {
+    contentProfile: params.contentProfile,
     messageLimit: params.messageLimit,
     modelAvailability: "current",
   });
   // task index resync 只需标题/搜索文本/可见性/状态，完整历史单行可达 ~15MB 会打满 host stdio；
-  // 先按 full 构建再裁剪大载荷，保证 index 派生字段与 full 同源一致。
+  // 读取时已裁掉不参与派生的正文；保留 input/metadata 完成待办等计算后，再执行最终协议裁剪。
   return params.contentProfile === "index" ? elideSessionSnapshotForIndex(result) : result;
 }
 
@@ -2344,6 +2387,7 @@ export async function sendPrompt(context: ZCodeProtocolAgentServerContext, rawPa
           },
           {
             text: params.content,
+            inputSyntax: "legacy",
             requestedDelivery: "startNow",
             modelSelection: admittedModelSelection,
           },
@@ -2689,10 +2733,14 @@ async function registerForkedSessionRuntime(
       taskType: forkedSession.taskType,
       // 子会话属于父会话的 workspace；执行路径取子会话持久化的 cwd。fork 到受管 worktree
       // 时两者不同（docs/git/worktree.md §8.2），普通 fork 下与父路径相同。
-      workspace: resolveResumeWorkspaceRef(record.workspace, {
-        ...(forkedSession.path ? { path: forkedSession.path } : {}),
-        directory: forkedSession.directory,
-      }),
+      workspace: resolveResumeWorkspaceRef(
+        record.workspace,
+        {
+          ...(forkedSession.path ? { path: forkedSession.path } : {}),
+          directory: forkedSession.directory,
+        },
+        { managedRoots: await resolveManagedWorktreeRoots(context.deps.env) },
+      ),
     },
     fork.forkedSessionId as SessionId,
     true,
@@ -3144,6 +3192,15 @@ export async function setThoughtLevel(
   return await afterStateMutation(context, record, "thought_level_changed");
 }
 
+/** 会话级 PreFill 开关优先于身份模板自带开关：换身份不应把已关闭的 PreFill 重新打开。 */
+function preserveSessionPrefillOverride(
+  record: { prefillOverride?: boolean },
+  overrides: SessionCustomSystemMessages | undefined,
+): SessionCustomSystemMessages | undefined {
+  if (record.prefillOverride === undefined || !overrides?.prefill) return overrides;
+  return { ...overrides, prefill: { ...overrides.prefill, enabled: record.prefillOverride } };
+}
+
 export async function setPersona(context: ZCodeProtocolAgentServerContext, rawParams: unknown) {
   const params = parseParams(zcodeSessionSetPersonaParamsSchema, rawParams);
   const record = requireSession(context, params.sessionId);
@@ -3247,6 +3304,7 @@ export async function setPersona(context: ZCodeProtocolAgentServerContext, rawPa
   }
 
   if (overrides) {
+    overrides = preserveSessionPrefillOverride(record, overrides);
     record.customSystemMessages = overrides;
   } else {
     delete record.customSystemMessages;
@@ -3299,7 +3357,11 @@ export async function setPrefill(context: ZCodeProtocolAgentServerContext, rawPa
   if (params.prefillMode === "inherit") {
     // 没有覆盖过时保持当前值；覆盖过则恢复首次覆盖前的 enabled。
     enabled =
-      record.prefillInheritedEnabled ?? currentPrefill?.enabled ?? basePrefill?.enabled ?? false;
+      params.inherited?.prefill?.enabled ??
+      record.prefillInheritedEnabled ??
+      currentPrefill?.enabled ??
+      basePrefill?.enabled ??
+      false;
     delete record.prefillOverride;
     delete record.prefillInheritedEnabled;
   } else {
@@ -3855,7 +3917,7 @@ function integratedTerminalShellToExecutionSelection(
   }
   return {
     display: {
-      name: selection.dialect === "git-bash" ? "Git Bash" : "CMD",
+      name: selection.dialect === "git-bash" ? "Git Bash" : WINDOWS_CMD_SHELL_DISPLAY_NAME,
     },
     dialect: selection.dialect,
     id: selection.id,
@@ -3865,16 +3927,18 @@ function integratedTerminalShellToExecutionSelection(
   };
 }
 
-function resolveProtocolBashShellSelection(
+async function resolveProtocolBashShellSelection(
   context: ZCodeProtocolAgentServerContext,
   selection: IntegratedTerminalShellSelection | undefined,
-): ExecutionShellSelection {
+): Promise<ExecutionShellSelection> {
   const configuredSelection = integratedTerminalShellToExecutionSelection(selection);
-  return resolveEffectiveBashShellSelection({
-    env: context.deps.env ?? process.env,
-    override: configuredSelection,
-    platform: context.deps.platform ?? process.platform,
-  }).selection;
+  return (
+    await resolveEffectiveBashShellSelection({
+      env: context.deps.env ?? process.env,
+      override: configuredSelection,
+      platform: context.deps.platform ?? process.platform,
+    })
+  ).selection;
 }
 
 async function requestSessionRuntimePreferences(
@@ -3954,6 +4018,9 @@ async function requestSessionRuntimePreferences(
         modelContextBudgetStrategy: DEFAULT_XCODE_MODEL_CONTEXT_BUDGET_STRATEGY,
         nativeSearchEnhancementsEnabled: true,
         toolSearchMode: "off",
+        totalTokensReminderEnabled: false,
+        // 旧 Host 不知道这个开关，按产品缺省开启。
+        agentAlwaysBackgroundEnabled: true,
       };
     }
     throw error;
@@ -3977,6 +4044,8 @@ async function resolveSessionStartupPreferences(
       modelContextBudgetStrategy: DEFAULT_XCODE_MODEL_CONTEXT_BUDGET_STRATEGY,
       nativeSearchEnhancementsEnabled: source.parent.nativeSearchEnhancementsEnabled,
       toolSearchMode: source.parent.toolSearchMode,
+      totalTokensReminderEnabled: source.parent.totalTokensReminderEnabled,
+      agentAlwaysBackgroundEnabled: source.parent.agentAlwaysBackgroundEnabled,
       resolveInitialBashShellSelection: async () => inheritedShellSelection,
     };
   }
@@ -4001,6 +4070,8 @@ async function resolveSessionStartupPreferences(
     modelContextBudgetStrategy: DEFAULT_XCODE_MODEL_CONTEXT_BUDGET_STRATEGY,
     nativeSearchEnhancementsEnabled: runtimePreferences.nativeSearchEnhancementsEnabled,
     toolSearchMode: runtimePreferences.toolSearchMode,
+    totalTokensReminderEnabled: runtimePreferences.totalTokensReminderEnabled,
+    agentAlwaysBackgroundEnabled: runtimePreferences.agentAlwaysBackgroundEnabled,
     resolveInitialBashShellSelection: async () => {
       const executionPreferences = await requestSessionRuntimePreferences(
         context,
@@ -4124,6 +4195,9 @@ async function createRecord(
       toolDisallowlist: resolveSessionToolDenylist(params, workspace),
       nativeSearchEnhancementsEnabled: startupPreferences.nativeSearchEnhancementsEnabled,
       toolSearch: { mode: startupPreferences.toolSearchMode },
+      totalTokensReminder: { enabled: startupPreferences.totalTokensReminderEnabled },
+      // Agent 是否总在后台运行（07-subagent.md「ZCode 当前实现」）；bootstrap 合并 subagents 时保留其余字段。
+      subagents: { alwaysBackground: startupPreferences.agentAlwaysBackgroundEnabled },
       modelContextBudgetStrategy: startupPreferences.modelContextBudgetStrategy,
       // Memory Settings 是现有 CLI features.memory/use 之外的总开关。只在关闭时
       // 写入 override，避免开启值反向覆盖用户已有的 CLI 禁用配置。
@@ -4244,6 +4318,8 @@ async function createRecord(
     modelContextBudgetStrategy: startupPreferences.modelContextBudgetStrategy,
     nativeSearchEnhancementsEnabled: startupPreferences.nativeSearchEnhancementsEnabled,
     toolSearchMode: startupPreferences.toolSearchMode,
+    totalTokensReminderEnabled: startupPreferences.totalTokensReminderEnabled,
+    agentAlwaysBackgroundEnabled: startupPreferences.agentAlwaysBackgroundEnabled,
     ...(parentSessionId ? { parentSessionId } : {}),
     persistence: "persistence" in params ? (params.persistence ?? "immediate") : "immediate",
     protocolEventSequences: new Map(),
@@ -4346,6 +4422,7 @@ async function snapshot(
   record: ZCodeProtocolSessionRecord,
   knownSession?: SessionInfo | null,
   options: {
+    contentProfile?: "full" | "index";
     messageLimit?: number;
     modelAvailability?: "all" | "current";
   } = {},
@@ -4358,6 +4435,7 @@ async function snapshotWithDiagnostics(
   record: ZCodeProtocolSessionRecord,
   knownSession?: SessionInfo | null,
   options: {
+    contentProfile?: "full" | "index";
     messageLimit?: number;
     modelAvailability?: "all" | "current";
   } = {},
@@ -4398,7 +4476,9 @@ async function snapshotWithDiagnostics(
     measureSnapshotPhase("eventSeq", () =>
       getProtocolEventSeq(context, record, record.deliveryKind),
     ),
-    measureSnapshotPhase("persistedMessages", () => readSessionMessages(context, record)),
+    measureSnapshotPhase("persistedMessages", () =>
+      readSessionMessages(context, record, options.contentProfile),
+    ),
     knownSession === undefined
       ? measureSnapshotPhase("persistedSession", () =>
           getPersistedSession(context, record.app.sessionId),
@@ -4631,10 +4711,12 @@ function limitMessages<T>(messages: T[], limit?: number): T[] {
 async function readSessionMessages(
   context: ZCodeProtocolAgentServerContext,
   record: ZCodeProtocolSessionRecord,
+  contentProfile?: "full" | "index",
 ) {
   if (!context.deps.sessionStore) return [];
   return await context.deps.sessionStore.messages({
     sessionID: record.app.sessionId as SessionId,
+    ...(contentProfile ? { contentProfile } : {}),
   });
 }
 

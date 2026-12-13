@@ -16,11 +16,13 @@ import {
 const PROVIDER_LABEL: Record<string, string> = {
   zai: "Z.AI",
   bigmodel: "BigModel",
+  zai_cn: "Z.AI 国内",
 };
 
 function providerBadgeClass(provider: string): string {
   if (provider === "zai") return "bg-blue-500/10 text-blue-600";
   if (provider === "bigmodel") return "bg-purple-500/10 text-purple-600";
+  if (provider === "zai_cn") return "bg-cyan-500/10 text-cyan-600";
   return "bg-surface text-foreground-subtle";
 }
 

@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { basename, join } from "node:path";
+import { isE2EHomeDirName } from "#e2e/helpers/e2e-runtime-paths";
 import { readFile, writeFile } from "node:fs/promises";
 import { TID_TASK_SETTINGS_BUTTON, TID_SETTINGS_BACK_BUTTON } from "@zcode/shared/test-ids";
 import { DEFAULT_WORKSPACE, waitForWorkspaceApp } from "#e2e/helpers/desktop-app";
@@ -29,7 +30,7 @@ const recent = fixtures[4].id;
 const item = (id: string) => $(`[data-testid="task-item-${id}"]`);
 const header = () => $('[data-testid="workspace-header"]');
 function facts(id: string) {
-  const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"), { readOnly: true });
+  const db = new DatabaseSync(join(home, ".xcode/v2/tasks-index.sqlite"), { readOnly: true });
   try {
     return db
       .prepare("SELECT archived,pinned,unread_at,cli_title FROM tasks WHERE task_id=?")
@@ -63,11 +64,16 @@ const revealProject = async (id: string) => {
 describe("当前任务元数据与自动归档", () => {
   before(async () => {
     // 原因：批量 runner 使用 runId 隔离 HOME，不能只接受早期手工回放的目录名。
-    if (!home || !/^(?:zcode-active-task-e2e-|\.e2e-home-)/u.test(basename(home)))
+    // 修复原因：旧守卫只认 `.e2e-home-` 前缀，Windows CI 未设 ZCODE_E2E_HOME_DIR 时默认 HOME 是
+    // `.e2e-home`，before 直接抛错。统一用 isE2EHomeDirName，只接受 `.e2e-home` 与 `.e2e-home-*`。
+    if (
+      !home ||
+      !(isE2EHomeDirName(basename(home)) || basename(home).startsWith("zcode-active-task-e2e-"))
+    )
       throw new Error("isolated active-task HOME required");
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 45_000);
-    const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"));
-    const cli = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"));
+    const db = new DatabaseSync(join(home, ".xcode/v2/tasks-index.sqlite"));
+    const cli = new DatabaseSync(join(home, ".xcode/cli/db/db.sqlite"));
     try {
       const projectId = db
         .prepare("SELECT project_id FROM project_roots WHERE root_path=? LIMIT 1")
@@ -152,7 +158,7 @@ describe("当前任务元数据与自动归档", () => {
     // 旧 Host 退出后再写升级输入，避免退出时的设置持久化覆盖 fixture。
     await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE, {
       afterElectronProcessExit: async () => {
-        const file = join(home, ".zcode/v2/setting.json");
+        const file = join(home, ".xcode/v2/setting.json");
         const settings = JSON.parse(await readFile(file, "utf8"));
         delete settings.taskAutoArchiveResetVersion;
         await writeFile(
@@ -170,7 +176,7 @@ describe("当前任务元数据与自动归档", () => {
     const toggle = $('[data-testid="archive-auto-archive-switch"]');
     await toggle.waitForDisplayed();
     expect(await toggle.getAttribute("aria-checked")).toBe("false");
-    expect(JSON.parse(await readFile(join(home, ".zcode/v2/setting.json"), "utf8"))).toMatchObject({
+    expect(JSON.parse(await readFile(join(home, ".xcode/v2/setting.json"), "utf8"))).toMatchObject({
       taskAutoArchiveEnabled: false,
       taskAutoArchiveOlderThanDays: 7,
       taskAutoArchiveResetVersion: 1,
@@ -183,7 +189,7 @@ describe("当前任务元数据与自动归档", () => {
     await toggle.click();
     await browser.waitUntil(
       async () =>
-        JSON.parse(await readFile(join(home, ".zcode/v2/setting.json"), "utf8"))
+        JSON.parse(await readFile(join(home, ".xcode/v2/setting.json"), "utf8"))
           .taskAutoArchiveEnabled === true,
     );
     // 设置变更触发 Host 补扫：28 天前的已读与未读任务都归档，置顶与保留期内的不动。
@@ -233,7 +239,7 @@ describe("当前任务元数据与自动归档", () => {
     expect(
       await $('[data-testid="archive-auto-archive-switch"]').getAttribute("aria-checked"),
     ).toBe("true");
-    expect(JSON.parse(await readFile(join(home, ".zcode/v2/setting.json"), "utf8"))).toMatchObject({
+    expect(JSON.parse(await readFile(join(home, ".xcode/v2/setting.json"), "utf8"))).toMatchObject({
       taskAutoArchiveEnabled: true,
       taskAutoArchiveResetVersion: 1,
     });
@@ -241,4 +247,89 @@ describe("当前任务元数据与自动归档", () => {
       join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "AMT05-reenabled-restart.png"),
     );
   });
+  it("AMT06：自动归档的超期会话在归档管理永久删除成功", async () => {
+    // 前置：AMT05 结束时停在归档管理，自动归档开启（7 天），旧未读任务已被自动归档。
+    expect(facts(oldUnread).archived).toBe(1);
+    await expandArchiveGroups();
+    const target = archiveRow(oldUnread);
+    await target.waitForDisplayed({ timeout: 15_000 });
+    await target.$('[data-testid="archive-delete"]').click();
+    const confirm = $('[data-testid="confirm-dialog-confirm"]');
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+    await target.waitForExist({ reverse: true, timeout: 30_000 });
+    expect(facts(oldUnread)).toBeUndefined();
+    const cli = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"), { readOnly: true });
+    try {
+      expect(cli.prepare("SELECT id FROM session WHERE id=?").get(oldUnread)).toBeUndefined();
+    } finally {
+      cli.close();
+    }
+  });
+  it("AMT07：取消归档后，设置补扫与重启扫描都不再把它归档回去", async () => {
+    await expandArchiveGroups();
+    await archiveRow(oldRead).$('[data-testid="archive-unarchive"]').click();
+    await archiveRow(oldRead).waitForExist({ reverse: true, timeout: 15_000 });
+    expect(facts(oldRead).archived).toBe(0);
+    // 哨兵：同样超期且未置顶的任务一定会被下一轮扫描归档，用它确认扫描确实跑过，
+    // 不用固定等待来证明“没有被归档回去”。
+    setSentinel(oldPinned);
+    const toggle = $('[data-testid="archive-auto-archive-switch"]');
+    await toggle.click();
+    await browser.waitUntil(async () => (await readSettings()).taskAutoArchiveEnabled === false);
+    await toggle.click();
+    await browser.waitUntil(async () => (await readSettings()).taskAutoArchiveEnabled === true);
+    await browser.waitUntil(() => facts(oldPinned).archived === 1, {
+      timeout: 15_000,
+      timeoutMsg: "设置变更补扫没有归档哨兵任务",
+    });
+    expect(facts(oldRead).archived).toBe(0);
+    // 重启：启动首轮扫描同样不能把手动取消归档的任务归档回去。
+    await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE, {
+      afterElectronProcessExit: async () => setSentinel(oldPinned),
+    });
+    await browser.waitUntil(() => facts(oldPinned).archived === 1, {
+      timeout: 30_000,
+      timeoutMsg: "启动首轮扫描没有归档哨兵任务",
+    });
+    expect(facts(oldRead).archived).toBe(0);
+    await revealProject(oldRead);
+    expect(await item(oldRead).isDisplayed()).toBe(true);
+    await browser.saveScreenshot(
+      join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "AMT07-unarchived-after-restart.png"),
+    );
+  });
 });
+
+const archiveRow = (id: string) => $(`[data-testid="archive-task"][data-task-id="${id}"]`);
+async function readSettings() {
+  return JSON.parse(await readFile(join(home, ".zcode/v2/setting.json"), "utf8")) as {
+    taskAutoArchiveEnabled?: boolean;
+  };
+}
+/** 把夹具任务恢复成“超期、未置顶、未归档”，作为下一轮扫描必定归档的哨兵。 */
+function setSentinel(id: string) {
+  const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"));
+  try {
+    db.prepare("UPDATE tasks SET pinned=0,archived=0 WHERE task_id=?").run(id);
+  } finally {
+    db.close();
+  }
+}
+async function expandArchiveGroups() {
+  await $('[data-testid="archive-management"]').waitForDisplayed({ timeout: 15_000 });
+  for (const toggle of await $$('[data-testid="archive-group-toggle"]')) {
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  }
+  // 展开动画中按钮可能仍被裁剪；等动画结束再点击，不用固定暂停。
+  await browser.waitUntil(
+    () =>
+      browser.execute(() =>
+        document
+          .querySelector('[data-testid="archive-management"]')!
+          .getAnimations({ subtree: true })
+          .every((animation) => animation.playState !== "running"),
+      ),
+    { timeout: 15_000, timeoutMsg: "归档分组展开动画未结束" },
+  );
+}

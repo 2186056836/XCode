@@ -24,9 +24,11 @@ declare global {
 export async function installFileApplicationMenuProbe(
   targetPath: string,
   applications: FileApplicationInfo[],
+  // delayMs：模拟系统关联应用查询慢（Windows 冷启动常见），用于验证菜单不跳、不误点。
+  { delayMs = 0 }: { delayMs?: number } = {},
 ) {
   await browser.electron.execute(
-    (electron, channels, targetPath, applications) => {
+    (electron, channels, targetPath, applications, delayMs) => {
       if (globalThis.__apcFileApplications)
         throw new Error("File application probe already installed");
       const handlers = (electron.ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })
@@ -37,6 +39,15 @@ export async function installFileApplicationMenuProbe(
       const locate = handlers.get(channels.OpenInEditor);
       if (!query || !open || !reveal || !locate)
         throw new Error("File application IPC handlers unavailable");
+      // 修复原因：Windows 渲染进程传来的路径分隔符/盘符大小写可能与 realpath 不同，严格 === 会让探针
+      // 漏匹配、回落到真实应用枚举，菜单内容与 fixture 不一致；比较前统一为正斜杠。
+      // 只在 Windows 忽略大小写：POSIX 文件系统区分大小写，探针不能替产品吞掉大小写错误。
+      const normalizePath = (path: string) => {
+        const slashed = path.split("\\").join("/");
+        return process.platform === "win32" ? slashed.toLowerCase() : slashed;
+      };
+      const samePath = (candidate: unknown) =>
+        typeof candidate === "string" && normalizePath(candidate) === normalizePath(targetPath);
       const probe = {
         calls: [] as Array<{ applicationId: string; target: FileApplicationTarget }>,
         revealCalls: [] as string[],
@@ -49,14 +60,14 @@ export async function installFileApplicationMenuProbe(
           delete globalThis.__apcFileApplications;
         },
       };
-      handlers.set(channels.GetFileApplications, (event, target) =>
-        (target as FileApplicationTarget)?.path === targetPath
-          ? applications
-          : query(event, target),
-      );
+      handlers.set(channels.GetFileApplications, (event, target) => {
+        if (!samePath((target as FileApplicationTarget)?.path)) return query(event, target);
+        if (delayMs <= 0) return applications;
+        return new Promise((resolve) => setTimeout(() => resolve(applications), delayMs));
+      });
       handlers.set(channels.OpenFileWithApplication, (event, payload) => {
         const request = payload as { applicationId: string; target: FileApplicationTarget };
-        if (request?.target?.path !== targetPath) return open(event, payload);
+        if (!samePath(request?.target?.path)) return open(event, payload);
         probe.calls.push(request);
         return { success: true };
       });
@@ -82,6 +93,7 @@ export async function installFileApplicationMenuProbe(
     PlatformChannels,
     targetPath,
     applications,
+    delayMs,
   );
 }
 

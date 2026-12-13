@@ -184,6 +184,7 @@ describe("official command endpoint", () => {
         "X-Bigmodel-Authorization": "Bearer forged",
         "X-ZCode-App-Version": "0.0.1",
         "X-Zcode-Plan": "max",
+        "X-Zcode-Session-Id": "forged",
       },
       method: "PUT",
     });
@@ -205,6 +206,7 @@ describe("official command endpoint", () => {
     expect(seen!.headers["transfer-encoding"]).toBeUndefined();
     expect(seen!.headers.cookie).toBeUndefined();
     expect(seen!.headers["x-zcode-plan"]).toBeUndefined();
+    expect(seen!.headers["x-zcode-session-id"]).toBe("session-a");
     expect(seen!.body.equals(pkg)).toBe(true);
   });
 
@@ -309,6 +311,24 @@ describe("withOfficialCommandEnv", () => {
     expect(wrapped.cancelBackgroundTask).toBeUndefined();
     expect(supportsBashBackgroundLifecycle(wrapped)).toBe(false);
     expect(supportsBackgroundTaskWaiter(wrapped)).toBe(false);
+  });
+
+  it("preserves adb resolution with the original receiver and no endpoint lookup", async () => {
+    const resolveEnv = vi.fn(async () => ({}));
+    const result = { status: "resolved" as const, path: "/opt/sdk/platform-tools/adb" };
+    const port = {
+      ...fakePort(),
+      resolveAdbExecutable: vi.fn(async function (this: ExecutionPort, _input: unknown) {
+        expect(this).toBe(port);
+        return result;
+      }),
+    };
+    const wrapped = withOfficialCommandEnv(port, resolveEnv);
+    const input = { file: "adb", cwd: "/project", workspaceRoot: "/project" };
+    expect(await wrapped.resolveAdbExecutable!(input)).toBe(result);
+    expect(port.resolveAdbExecutable).toHaveBeenCalledWith(input);
+    expect(resolveEnv).not.toHaveBeenCalled();
+    expect(withOfficialCommandEnv(fakePort(), resolveEnv).resolveAdbExecutable).toBeUndefined();
   });
 
   const lifecycleModes = ["explicit", "auto_on_timeout"] as const;

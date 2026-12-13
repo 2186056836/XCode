@@ -40,7 +40,12 @@ import {
   slimRetainedModelRequest,
 } from "@zcode/contracts";
 import type { ZCodeWorkspaceRef } from "@zcode/shared";
-import { extractMarkdownArtifactImageRefs } from "@zcode/shared";
+import {
+  extractMarkdownArtifactImageRefs,
+  isOfficePreviewPayload,
+  isTextLikePreviewPayload,
+  resolveAttachmentSidePanePreviewKind,
+} from "@zcode/shared";
 import type {
   CommandAck,
   AttachmentRef,
@@ -159,7 +164,10 @@ import { SessionsIndexPublisher } from "./sessions-index-publisher.js";
 import { SessionsIndexPublisherRegistry } from "./sessions-index-publisher-registry.js";
 import { WorkspaceConfigPublisher } from "./workspace-config-publisher.js";
 import type { TopicFrameReservation } from "./topic-frame-reservation.js";
-import { ConversationTelemetryFactNormalizer } from "./conversation-telemetry-facts.js";
+import {
+  ConversationTelemetryFactNormalizer,
+  PluginDiscoveryFactNormalizer,
+} from "./conversation-telemetry-facts.js";
 import { CuaPermissionObservationNormalizer } from "./cua-permission-observation.js";
 import { V4CapabilityUnsupportedError } from "./commands/handlers/interaction-background.js";
 
@@ -191,6 +199,7 @@ interface PersistedEventsLoadResult {
   synthesized: boolean;
   /** durable transcript 重放后、live buffer 补回前注入的 store-verified child manifest。 */
   subagentsSeed?: SessionSubagentsSeed;
+  workflowActivityHistory?: import("@zcode/contracts").DynamicWorkflowActivityHistory | null;
   /** shared_context 不生成可见 row；只把脱敏 handover metadata 下发。 */
   sharedContextImport?: ConversationSnapshot["sharedContextImport"];
   /** memory eventStore 取快照时已包含的 raw sequence 水位。 */
@@ -251,6 +260,14 @@ export interface V4GatewayHost {
   emitWireFrame(frame: RoutedTopicWireFrame): void;
   /** 当前进程 live ingest 的无正文事实；不缓存、不进入 topic replay。 */
   emitConversationTelemetryFact?(fact: ConversationTelemetryFact): void;
+  /** 接纳归属在原版 started 后独立通知，不扩展旧 strict fact。 */
+  emitTurnAdmissionTelemetry?(
+    fact: import("@zcode/shared/zcode-protocol-v4").TurnAdmissionTelemetry,
+  ): void;
+  /** 失败轮归因；独立通知，必须先于同源 turn.terminal 发送，不扩展旧 strict fact。 */
+  emitTurnFailureTelemetry?(
+    fact: import("@zcode/shared/zcode-protocol-v4").TurnFailureTelemetry,
+  ): void;
   /** 当前进程 live 的模型请求指标；独立通知，不进 telemetry fact union。 */
   emitModelRequestMetrics?(
     fact: import("@zcode/shared/zcode-protocol-v4").ModelRequestMetricsFact,
@@ -694,6 +711,7 @@ export class ConversationV4Gateway {
   private readonly now: () => number;
   private readonly createLogEpoch: (sessionId: string) => string;
   private readonly telemetryNormalizer = new ConversationTelemetryFactNormalizer();
+  private readonly pluginDiscoveryNormalizer = new PluginDiscoveryFactNormalizer();
   private readonly cuaPermissionNormalizer = new CuaPermissionObservationNormalizer();
   private readonly telemetryEventIds = new Set<string>();
   private disposed = false;
@@ -937,6 +955,14 @@ export class ConversationV4Gateway {
       if (typeof oldest === "string") this.telemetryEventIds.delete(oldest);
     }
     try {
+      // 必须在 normalize 之前：normalize 处理 TurnError 时会清掉轮次映射。先于 turn.terminal 发送，
+      // App 收到终态时才已记下归因。单独 try：归因失败不能影响终态事实与 message_completion。
+      const failure = this.telemetryNormalizer.normalizeTurnFailure(sessionId, event);
+      if (failure) this.host.emitTurnFailureTelemetry?.(failure);
+    } catch (error) {
+      this.host.onError?.("v4.telemetry.turnFailure", error);
+    }
+    try {
       const config =
         this.publishers.get(sessionId)?.getSnapshot().config ??
         this.host.getSessionConfigSeed?.(sessionId) ??
@@ -949,6 +975,8 @@ export class ConversationV4Gateway {
       if (fact) {
         this.host.emitConversationTelemetryFact?.(fact);
       }
+      const admission = this.telemetryNormalizer.normalizeTurnAdmission(sessionId, event);
+      if (admission) this.host.emitTurnAdmissionTelemetry?.(admission);
       const metrics = this.telemetryNormalizer.normalizeModelRequestMetrics(sessionId, event, {
         memoryEnabled: this.host.getSessionMemoryEnabled?.(sessionId),
       });
@@ -956,6 +984,13 @@ export class ConversationV4Gateway {
     } catch (error) {
       // 轮次事实绝不能反向阻断 conversation 投影；严格 schema 失败只记录诊断。
       this.host.onError?.("v4.telemetry.normalize", error);
+    }
+    try {
+      // 同一事件可同时产生工具事实与插件推荐事实；后者由桌面 Host 单点转成插件业务埋点。
+      const pluginFact = this.pluginDiscoveryNormalizer.normalize(sessionId, event);
+      if (pluginFact) this.host.emitConversationTelemetryFact?.(pluginFact);
+    } catch (error) {
+      this.host.onError?.("v4.telemetry.pluginDiscovery", error);
     }
     try {
       const observation = this.cuaPermissionNormalizer.normalize(sessionId, event);
@@ -2442,9 +2477,8 @@ export class ConversationV4Gateway {
     target?: { rowId: number; entityId: string },
     attachmentIndex?: number,
   ): { attachment: AttachmentRef; messageId?: string; attachmentIndex?: number } | null {
-    const isPreviewable = (attachment: AttachmentRef) => {
+    const isPreviewableMaterial = (attachment: AttachmentRef) => {
       const mime = attachment.mime.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-      // 根因：原预览仅放行图片、视频和 PDF，文本附件即使归属当前行也被拒绝。
       // 文本只开放既有材料标记，后续仍须通过权威行、附件索引和 ref 的归属校验。
       return (
         mime.startsWith("image/") ||
@@ -2454,6 +2488,13 @@ export class ConversationV4Gateway {
           (attachment.sourceKind === "topic-history" || attachment.sourceKind === "clipboard-text"))
       );
     };
+    // 根因：原预览不放行用户上传的 md、json、py、docx、xlsx、pptx 等附件，即使归属当前行
+    // 也被拒，右侧附件预览 tab 只能显示不可用。可预览范围与 App 入口共用
+    // resolveAttachmentSidePanePreviewKind（文本、PDF、视频、Office/PPTX）；只在带 row 身份和
+    // 附件序号的精确授权分支放开，旧的 ref-only 分支保持原范围，不扩大按 ref 猜测读取的面。
+    const isPreviewableInRow = (attachment: AttachmentRef) =>
+      isPreviewableMaterial(attachment) ||
+      resolveAttachmentSidePanePreviewKind(attachment.fileName, attachment.mime) !== null;
     const matchesRef = (attachment: AttachmentRef) =>
       attachment.ref === ref || attachment.previewRef === ref;
     if (target && attachmentIndex !== undefined) {
@@ -2464,7 +2505,7 @@ export class ConversationV4Gateway {
         );
       if (row?.kind !== "userInput") return null;
       const attachment = row.attachments?.[attachmentIndex];
-      if (!attachment || !isPreviewable(attachment) || !matchesRef(attachment)) {
+      if (!attachment || !isPreviewableInRow(attachment) || !matchesRef(attachment)) {
         return null;
       }
       // 热态 renderer 可能还持有 original ref，而 hydrate 后的权威 row 已补
@@ -2482,7 +2523,7 @@ export class ConversationV4Gateway {
     for (const row of publisher.getSnapshot().rows.window) {
       if (row.kind === "userInput") {
         for (const attachment of row.attachments ?? []) {
-          if (!isPreviewable(attachment)) continue;
+          if (!isPreviewableMaterial(attachment)) continue;
           if ((attachment.previewRef ?? attachment.ref) === ref) return { attachment };
         }
       }
@@ -2558,10 +2599,10 @@ export class ConversationV4Gateway {
           !resultMime.startsWith("image/") &&
           !resultMime.startsWith("video/") &&
           resultMime !== "application/pdf" &&
-          !(
-            resultMime === "text/plain" &&
-            mime.split(";", 1)[0]?.trim().toLowerCase() === "text/plain"
-          )
+          // 文本类与 Office 附件（含历史 text/plain 材料）已在 row 授权时按文件名和 mime 放行；
+          // 这里只要求读回的类型仍属同一类，防止换成别的内容。
+          !isTextLikePreviewPayload(resultMime, mime) &&
+          !isOfficePreviewPayload(resultMime, mime)
         ) {
           throw new ZCodeAttachmentFaultError(ZCODE_ATTACHMENT_FAULT_CODES.previewNotMedia);
         }
@@ -2894,6 +2935,11 @@ export class ConversationV4Gateway {
   /** Resident 回收保护：publisher queue 与 CommandInbox pinned facts 任一存在都不可关闭。 */
   hasResidencyBlockingCommands(sessionId: string): boolean {
     return this.getQueueLength(sessionId) > 0 || this.inbox.hasPinnedSessionState(sessionId);
+  }
+
+  /** The host has durably recorded a timeline-only command's completion. */
+  settleTimelineCommand(sessionId: string, commandId: string): void {
+    this.inbox.releaseLiveInput({ sessionId, commandId });
   }
 
   getQueueHead(sessionId: string): {
@@ -3550,7 +3596,9 @@ export class ConversationV4Gateway {
     if (loaded.sharedContextImport) {
       publisher.seedSharedContextImport(loaded.sharedContextImport);
     }
-    if (loaded.subagentsSeed) publisher.seedSubagents(loaded.subagentsSeed);
+    if (loaded.subagentsSeed || loaded.workflowActivityHistory !== undefined) {
+      publisher.seedSubagents(loaded.subagentsSeed, loaded.workflowActivityHistory);
+    }
     // 同次恢复的种子先应用，再补 live buffer；较新的使用量和选模事件始终获胜。
     if (loaded.usageSeed) publisher.seedUsage(loaded.usageSeed);
     const sourceEventSeq = Math.max(

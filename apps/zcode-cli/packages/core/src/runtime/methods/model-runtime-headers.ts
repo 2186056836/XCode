@@ -1,9 +1,105 @@
 import type { RequestVerificationReason } from "@zcode/shared";
 import { traceContextToLogContext } from "../deps.js";
-import type { ModelRequestAuth } from "@zcode/contracts";
+import type {
+  ModelInvocationContext,
+  ModelRequestAuth,
+  ModelResolvedEgress,
+} from "@zcode/contracts";
 import type { ZCodeProviderAccountAccess } from "@zcode/shared";
 import type { Model, TraceContext } from "../deps.js";
 import type { AgentRuntimeInternal } from "../internal.js";
+
+interface ModelRequestAttribution {
+  requestAuth?: Pick<ModelRequestAuth, "connectionId" | "accountDisplayName">;
+  resolvedEgress?: ModelResolvedEgress;
+}
+
+// runtime 是 owner；trace 对象由请求与 usage 写点共同持有，结束后可随调用栈回收。
+// 不能按 runtime 保留「最近一次」：标题、主请求、子代理会交错完成，且候选代理并非实际出口。
+const requestAttributions = new WeakMap<
+  AgentRuntimeInternal,
+  WeakMap<TraceContext, Map<string, ModelRequestAttribution>>
+>();
+const MAX_MODELS_PER_TRACE = 64;
+
+function attributionModelKey(model: Model): string {
+  return JSON.stringify([model.providerId, model.modelId]);
+}
+
+export function consumeModelRequestAttribution(
+  runtime: AgentRuntimeInternal,
+  input: { model: Model; traceContext: TraceContext },
+): ModelRequestAttribution | undefined {
+  const requests = requestAttributions.get(runtime)?.get(input.traceContext);
+  const key = attributionModelKey(input.model);
+  const attribution = requests?.get(key);
+  requests?.delete(key);
+  return attribution;
+}
+
+export function createModelRequestAttribution(
+  runtime: AgentRuntimeInternal,
+  input: { model: Model; abortSignal?: AbortSignal },
+  current: ModelInvocationContext | undefined,
+): {
+  context: Pick<
+    ModelInvocationContext,
+    "refreshRuntimeHeadersBeforeAttempt" | "reportResolvedEgress"
+  >;
+  close(): void;
+} {
+  const traceContext = current?.traceContext ?? runtime.rootTraceContext;
+  let traces = requestAttributions.get(runtime);
+  if (!traces) requestAttributions.set(runtime, (traces = new WeakMap()));
+  let requests = traces.get(traceContext);
+  if (!requests) traces.set(traceContext, (requests = new Map()));
+  const key = attributionModelKey(input.model);
+  const attribution: ModelRequestAttribution = {};
+  requests.delete(key);
+  // 无独立 span 的工具可能复用 root trace；这个分支也不能无限积累不同模型快照。
+  if (requests.size >= MAX_MODELS_PER_TRACE) requests.delete(requests.keys().next().value!);
+  requests.set(key, attribution);
+  let closed = false;
+  const refresh =
+    current?.refreshRuntimeHeadersBeforeAttempt ??
+    createRefreshRuntimeHeadersBeforeModelAttempt(runtime, { ...input, traceContext });
+  return {
+    context: {
+      refreshRuntimeHeadersBeforeAttempt:
+        refresh &&
+        (async (attempt) => {
+          if (!closed) {
+            attribution.requestAuth = undefined;
+            attribution.resolvedEgress = undefined;
+          }
+          const refreshed = await refresh(attempt);
+          // 只复制可展示身份，不持有 apiKey、headers、proxyBinding 等鉴权材料。
+          if (!closed && refreshed.headersApplied) {
+            attribution.requestAuth = refreshed.requestAuth && {
+              connectionId: refreshed.requestAuth.connectionId,
+              accountDisplayName: refreshed.requestAuth.accountDisplayName,
+            };
+          }
+          return refreshed;
+        }),
+      reportResolvedEgress: (egress) => {
+        if (closed) return;
+        attribution.resolvedEgress =
+          egress.kind === "pool"
+            ? {
+                kind: "pool",
+                proxyPoolId: egress.proxyPoolId,
+                proxyDisplayName: egress.proxyDisplayName,
+              }
+            : { kind: egress.kind };
+        current?.reportResolvedEgress?.(attribution.resolvedEgress);
+      },
+    },
+    close() {
+      closed = true;
+    },
+  };
+}
 
 export function createRefreshRuntimeHeadersBeforeModelAttempt(
   runtime: AgentRuntimeInternal,
@@ -65,8 +161,6 @@ export function createRefreshRuntimeHeadersBeforeModelAttempt(
     if (!refreshResult.headersApplied) {
       throw new Error("Provider runtime headers were not applied before model request attempt.");
     }
-    // 记账本次请求用到的账号与出口代理：host 选号时才知道，core 只能在刷新点记下来。
-    runtime.setLastModelRequestAuth(refreshResult.requestAuth);
     runtime.logger?.debug("Provider runtime headers refreshed before model request attempt", {
       ...traceContextToLogContext(input.traceContext),
       attempt: attemptInput.attempt,

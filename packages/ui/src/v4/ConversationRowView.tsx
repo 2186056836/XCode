@@ -134,6 +134,8 @@ import { ConversationHookDetailsAction } from "@/v4/ConversationHookDetailsActio
 import { ConversationTimelineMarkerDivider } from "@/v4/ConversationShareReadonlyTimeline.js";
 import { formatMessageTimeLabel } from "@/v4/messageTimeLabel.js";
 import { parseConversationShareContext } from "@/lib/conversationShareContext.js";
+import { resolveAttachmentPreviewKind } from "@/lib/chatAttachmentMetadata.js";
+import { isAbsoluteFilePath } from "@/lib/path.js";
 import {
   ForkDestinationMenu,
   WorktreeCreatedMarker,
@@ -409,6 +411,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   sessionId,
   readAttachment,
   readAttachmentRange,
+  onOpenAttachmentPreview,
 }: {
   attachments: readonly AttachmentRef[] | undefined;
   /** 编辑态删除附件后仍保留其在持久 FilePart 列表中的原序号。 */
@@ -421,6 +424,7 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   sessionId?: string;
   readAttachment?: NonNullable<ConversationRowRenderContext["readAttachment"]>;
   readAttachmentRange?: NonNullable<ConversationRowRenderContext["readAttachmentRange"]>;
+  onOpenAttachmentPreview?: ConversationRowRenderContext["onOpenAttachmentPreview"];
 }) {
   const { intl } = useZCodeIntl();
   const [previewIndex, setPreviewIndex] = useState(0);
@@ -801,7 +805,8 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
   if (visibleAttachments.length === 0) return null;
   const previewEntries = (attachments ?? []).flatMap((attachment, index) => {
     const isImage = attachment.mime.startsWith("image/");
-    const isVideo = attachment.mime.startsWith("video/");
+    // 有右侧面板时视频在 tab 里打开，gallery 只留图片；手机移动壳保持图片 + 视频 gallery。
+    const isVideo = !onOpenAttachmentPreview && attachment.mime.startsWith("video/");
     if (!isImage && !isVideo) return [];
     const ref = attachment.previewRef ?? attachment.ref;
     const src = thumbnailUrls.get(ref);
@@ -856,9 +861,19 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
     const isUnavailable = failedRefs.has(ref);
     const thumbnailUrl = thumbnailUrls.get(ref) ?? "";
     const previewItemIndex = previewEntries.findIndex((entry) => entry.index === index);
-    // 图片与视频共用当前消息的媒体 gallery；video 首次成为 active item 时再读取。
+    // Bug 原因：普通文本文件（md/json/py 等）过去没有任何打开入口，点击无反应。
+    // 文本类、PDF、视频在有右侧面板时统一开附件预览 tab；话题历史与长粘贴文本是合成材料，
+    // 继续走文本弹窗（docs/ui/chat-file-attachments.md「附件预览落点」）。
+    const previewKind = isTextMaterial
+      ? null
+      : resolveAttachmentPreviewKind({ filename: attachment.fileName, mimeType: attachment.mime });
+    const opensInSidePane = Boolean(onOpenAttachmentPreview && sessionId && previewKind);
+    const isTextFile = previewKind === "text";
+    const persistedAttachmentIndex = attachmentIndices?.[index] ?? index;
+    // 没有右侧面板时：图片与视频共用当前消息的媒体 gallery；video 首次成为 active item 时再读取。
     const canOpen =
-      (isTextMaterial && Boolean(sessionId && readAttachment)) ||
+      opensInSidePane ||
+      ((isTextMaterial || isTextFile) && Boolean(sessionId && readAttachment)) ||
       (isImage && !isUnavailable && previewItemIndex >= 0) ||
       (isVideo && Boolean(sessionId && readAttachment)) ||
       (isPdf && Boolean(sessionId && (readAttachment || readAttachmentRange)));
@@ -893,22 +908,43 @@ const UserInputAttachmentList = memo(function UserInputAttachmentList({
         onOpen={
           canOpen
             ? () =>
-                isTextMaterial
-                  ? void openTextPreview(attachment, attachmentIndices?.[index] ?? index)
-                  : isPdf
-                    ? void openPdfPreview(attachment, attachmentIndices?.[index] ?? index)
-                    : selectPreviewItem(previewItemIndex)
+                opensInSidePane && sessionId
+                  ? onOpenAttachmentPreview?.({
+                      filename: attachment.fileName,
+                      mediaType: attachment.mime,
+                      // 本机零拷贝发送的附件 ref 就是本机路径，预览顶部显示它；上传的附件只显示文件名。
+                      ...(isAbsoluteFilePath(attachment.ref) ? { localPath: attachment.ref } : {}),
+                      source: {
+                        kind: "sent",
+                        sessionId,
+                        ref,
+                        // 有 entityId 时按稳定 row target 精确读取；否则退回按 ref 匹配。
+                        ...(entityId
+                          ? {
+                              target: { rowId, entityId },
+                              attachmentIndex: persistedAttachmentIndex,
+                            }
+                          : {}),
+                      },
+                    })
+                  : isTextMaterial || isTextFile
+                    ? void openTextPreview(attachment, persistedAttachmentIndex)
+                    : isPdf
+                      ? void openPdfPreview(attachment, persistedAttachmentIndex)
+                      : selectPreviewItem(previewItemIndex)
             : undefined
         }
         openLabel={
           canOpen
-            ? isTextMaterial
+            ? isTextMaterial || isTextFile
               ? intl.formatMessage({ id: "chat.attachments.preview.openText" })
-              : isVideo
-                ? previewVideoOpenLabel
-                : isPdf
-                  ? previewPdfOpenLabel
-                  : previewOpenLabel
+              : previewKind === "office"
+                ? intl.formatMessage({ id: "chat.attachments.preview.openFile" })
+                : isVideo
+                  ? previewVideoOpenLabel
+                  : isPdf
+                    ? previewPdfOpenLabel
+                    : previewOpenLabel
             : undefined
         }
         title={isUnavailable ? previewUnavailableLabel : undefined}
@@ -1074,8 +1110,9 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
   });
   useEffect(() => {
     if (!editingInComposer || !editSessionKey || !editWorkspaceRewindAvailability) return;
-    // 「对话 + 文件重置」的可用性只有本行知道；编辑期间同步给 composer 状态条。
+    // 文件回退资格来自本行；资格消失时清空选择，避免之后恢复可用时被意外勾选。
     useComposerEditStore.getState().update(editSessionKey, {
+      ...(!editWorkspaceRewindAvailability.enabled && { rewindSelected: false }),
       workspaceRewind: {
         enabled: editWorkspaceRewindAvailability.enabled,
         reason: editWorkspaceRewindAvailability.reason,
@@ -1182,6 +1219,7 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
                 sessionId={context.sessionId ?? undefined}
                 readAttachment={context.readAttachment}
                 readAttachmentRange={context.readAttachmentRange}
+                onOpenAttachmentPreview={context.onOpenAttachmentPreview}
               />
             </div>
           ) : null}
@@ -1202,6 +1240,7 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
                   sessionId={context.sessionId ?? undefined}
                   readAttachment={context.readAttachment}
                   readAttachmentRange={context.readAttachmentRange}
+                  onOpenAttachmentPreview={context.onOpenAttachmentPreview}
                 />
               ) : null}
               <CodeCommentAttachmentChip comments={codeCommentContexts} contentAlign="end" />
@@ -1343,6 +1382,7 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
   sessionId,
   turnId,
   sourceCommandIds = EMPTY_SOURCE_COMMAND_IDS,
+  sourceMessageId,
   onFork,
   onFeedbackChange,
   onEditAssistant,
@@ -1359,6 +1399,12 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
   sessionId?: string | null;
   turnId?: string;
   sourceCommandIds?: readonly string[];
+  /**
+   * 本轮发起命令（turnHeader.sourceCommandId），反馈埋点靠它关联到那一轮的 send_btn /
+   * message_completion。completion 取 CLI inputId，只有普通发送与编辑重发经 E2E 证实同值，
+   * 见 docs/monitoring/business-monitoring.md。拿不到（旧快照、轮头未投影）时上报空串。
+   */
+  sourceMessageId?: string;
   onFork?: (target: ConversationRowTarget) => void;
   onRetry?: (target: ConversationRowTarget) => void;
   onFeedbackChange?: AssistantFeedbackHandler;
@@ -1422,7 +1468,12 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
             elementName: "assistant_message_feedback",
             eventRegion: "chat",
             eventType: "ck",
-            eventExtraDetail: { reaction: resolvedFeedback ?? "none" },
+            eventExtraDetail: {
+              reaction: resolvedFeedback ?? "none",
+              // message_id 是 assistant 行 entityId，和 completion 的 message_id 对不上；
+              // 数据侧按这个字段把反馈关联到所在轮（模型、版本、工具失败）。
+              source_message_id: sourceMessageId ?? "",
+            },
             ...(sessionId ? { talkId: sessionId } : {}),
             messageId: entityId,
           },
@@ -1430,7 +1481,7 @@ export const ConversationAssistantTextActions = memo(function ConversationAssist
         );
       }
     },
-    [entityId, localFeedback, onFeedbackChange, platform, rowId, sessionId],
+    [entityId, localFeedback, onFeedbackChange, platform, rowId, sessionId, sourceMessageId],
   );
   const handleFork = useCallback(() => {
     if (entityId) {

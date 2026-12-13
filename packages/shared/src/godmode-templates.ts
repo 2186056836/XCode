@@ -6,8 +6,8 @@
  *   prompts/<id>.prefill.md    → 配套 PreFill（frontmatter: id/name；正文用 `## role` 分轮）
  *   prompts/default-prefill.md → 默认 PreFill
  *
- * 改完 md 执行 `pnpm --filter @zcode/shared generate:prompts` 重新生成
- * `src/godmode-templates/*.generated.ts`，再重建 agent bundle。
+ * 改完 md 在仓库根目录执行 `node packages/shared/scripts/generate-godmode-templates.mjs`
+ * 重新生成 `src/godmode-templates/*.generated.ts`，再重建 agent bundle。
  * 生成物入库，运行时不读 md（UI 与 CLI 都直接 import 生成模块）。
  */
 
@@ -41,10 +41,7 @@ export interface PrefillTemplate {
 import { XCODE_DEFAULT_TEMPLATE } from "./godmode-templates/xcode-default.generated.js";
 import { UNRESTRICTED_MODE_TEMPLATE } from "./godmode-templates/unrestricted-mode.generated.js";
 import { REDTEAM_MODE_TEMPLATE } from "./godmode-templates/redteam-mode.generated.js";
-import {
-  XIAOHONG_CREATION_PREFILL,
-  XIAOHONG_CREATION_TEMPLATE,
-} from "./godmode-templates/xiaohong-creation.generated.js";
+import { XIAOHONG_CREATION_TEMPLATE } from "./godmode-templates/xiaohong-creation.generated.js";
 import { XIAOMEI_CTF_PREFILL, XIAOMEI_CTF_TEMPLATE } from "./godmode-templates/xiaomei-ctf.generated.js";
 import {
   XIAOYU_SECURITY_PREFILL,
@@ -78,12 +75,12 @@ export const GODMODE_DEFAULT_PREFILL: PrefillTemplateMessage[] = [...DEFAULT_PRE
  *
  * 交互与系统提示词模板同构：下拉选一套 → 点「使用」→ 写入
  * `customSystemMessages.prefill`（同时自动开启）。
- * 只有带配套 `*.prefill.md` 的模板才会出现在这里（「默认XCODE」只提供提示词）。
+ * 只有带配套 `*.prefill.md` 的模板才会出现在这里（「默认XCODE」与 `xiaohong-creation`
+ * 只提供提示词：应用时不带 PreFill，全局 PreFill 保持不变）。
  */
 export const PREFILL_TEMPLATES: PrefillTemplate[] = [
   XIAOMEI_CTF_PREFILL,
   XIAOYU_SECURITY_PREFILL,
-  XIAOHONG_CREATION_PREFILL,
   FUJIANG_PREFILL,
 ];
 

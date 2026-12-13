@@ -26,5 +26,7 @@ function freezeRequestAuth(input: ModelRequestAuth): ModelRequestAuth {
     // 连接（账号）id：zhipu-account 唯一可用的账号身份来源，丢了它连接级代理绑定会失效。
     ...(input.connectionId ? { connectionId: input.connectionId } : {}),
     ...(input.headers ? { headers: Object.freeze({ ...input.headers }) } : {}),
+    // 官方网关的 UA：Host 下发的官方最新版本，丢了会让加速 / 闲时请求退回 agent 启动时的旧版本。
+    ...(input.sourceUserAgent ? { sourceUserAgent: input.sourceUserAgent } : {}),
   });
 }

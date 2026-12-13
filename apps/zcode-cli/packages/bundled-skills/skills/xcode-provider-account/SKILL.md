@@ -1,7 +1,7 @@
 ---
 name: xcode-provider-account
-description: "Use when importing, listing, switching, removing, or refreshing XCode provider account credentials: Qoder (cn/intl), CodeBuddy (cn/intl), zai, bigmodel. Covers the ProviderAccount tool contract, why Qoder imports need a device fingerprint and how the tool obtains one, why zai/bigmodel use accountRef instead of a provider id, and the exact failure modes when a token is imported into the wrong region or without a refresh token."
-when_to_use: "Only when the user is working with XCode's own provider accounts — 导入账号, 导入 token, 账号凭据, 切换账号, 刷新 token, 删除账号, 账号轮询. Not for general OAuth questions, and not for editing provider_config.json or credential files by hand."
+description: "Use when importing, listing, switching, removing, or refreshing XCode provider account credentials: Qoder (cn/intl), CodeBuddy (cn/intl), zai, bigmodel. Covers the ProviderAccount tool contract, why Qoder imports need a device fingerprint and how the tool obtains one, why zai/bigmodel use accountRef instead of a provider id, the exact failure modes when a token is imported into the wrong region or without a refresh token, and why api-key multi-key pools are not an account family."
+when_to_use: "Only when the user is working with XCode's own provider accounts — 导入账号, 导入 token, 账号凭据, 切换账号, 刷新 token, 删除账号, 账号轮询, 多 Key 池与账号族的区别. Not for general OAuth questions, and not for editing provider_config.json or credential files by hand."
 ---
 
 # XCode 账号凭据导入
@@ -66,3 +66,12 @@ CodeBuddy 不需要设备指纹，只有 region + token。
 - 不要把令牌写进文件、shell 命令、日志或聊天记录。工具是唯一的写入路径。
 - `list` 只返回布尔状态和到期时间，拿不到令牌原文——需要令牌本身时，只能由用户提供。
 - `remove` 是破坏性的：除非用户明确点名要删哪个 accountId，否则先确认。
+
+## 6. 多 Key 池不是账号族
+
+api-key 供应商的「API Key」栏与 Key 池是**供应商级轮询**，不属于四个账号族，也不经过 `ProviderAccount`：
+
+- `ProviderAccount` 只写 qoder / codebuddy / zai / bigmodel 的账号凭据，没有 api-key 动作。
+- 多 Key 的增删、备注、排序在设置页的供应商卡片里（API Key 栏 + Key 池）；行序即优先级，失败换 Key 固定开启（429/401/402/403/404 等），冷却与轮询细节见 `xcode-proxy-pool` 技能。
+- 每把 Key 是一条连接，可以单独绑代理池；`ProxyPool` 的 `list` 以 `accountId` = Key 行 id 暴露它。绑出口 ≠ 导入凭据，两者不要混用。
+- 多 Key 没有 OAuth 账号表、没有 region，也没有 `activate` / `refresh`。用户要「切激活账号 / 刷新令牌」时说的是账号族；要「加一把 Key / 调 Key 顺序 / 某把 Key 走代理」时说的是 Key 池。

@@ -64,20 +64,21 @@ function assertFeedback(bodies: ToolSearchRequest[]) {
   expect(definitionsFor(body, "repeat")).toEqual([]);
   expect(contentText(resultFor(body, "repeat").content)).toContain("DeferredToolCall");
   for (const id of ["mixed", "repeat"]) {
+    // 默认预算提醒已关闭且此 fixture 未启用；直接断言，不能用旧过滤器掩盖额外提醒。
     const text = contentText(resultFor(body, id).content);
     expect(text).toContain("<system-reminder>\nTool definitions already available");
     expect(text).toMatch(/Searching again does not execute them\.\n<\/system-reminder>$/);
     expect(text.match(/<system-reminder>/g)).toHaveLength(id === "mixed" ? 2 : 1);
   }
   expect(definitionsFor(body, "resident")).toEqual(["Read"]);
-  expect(definitionsFor(body, "parallel_one")).toEqual(["TaskOutput"]);
-  expect(definitionsFor(body, "parallel_two")).toEqual(["TaskOutput"]);
+  expect(definitionsFor(body, "parallel_one")).toEqual(["TaskStop"]);
+  expect(definitionsFor(body, "parallel_two")).toEqual(["TaskStop"]);
   assertLoadedReminder(body, "first", [target]);
   assertLoadedReminder(body, "mixed", ["TodoRead"]);
   assertLoadedReminder(body, "repeat", []);
   assertLoadedReminder(body, "resident", []);
-  assertLoadedReminder(body, "parallel_one", ["TaskOutput"]);
-  assertLoadedReminder(body, "parallel_two", ["TaskOutput"]);
+  assertLoadedReminder(body, "parallel_one", ["TaskStop"]);
+  assertLoadedReminder(body, "parallel_two", ["TaskStop"]);
   for (const request of bodies) {
     expect(request.tools).toEqual(bodies[0]!.tools);
     expect(JSON.stringify(request)).not.toContain('"defer_loading"');

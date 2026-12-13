@@ -35,10 +35,12 @@ export type AccountRotationStrategy = "fill-first" | "round-robin";
  * 有「连接（账号）」概念、因而可做轮询的请求画像。
  *
  * - `qoder` / `codebuddy`：api-key 型多账号供应商，账号表在 provider facade 里；
+ * - `api-key`：XCode fork 通用 API Key 池（provider overlay 的 access.apiKeys），
+ *   候选与轮询策略都由供应商配置直接给出，不走独立轮询设置；
  * - `zai` / `bigmodel`：Coding Plan 的 OAuth 账号族，账号表在 oauthCredentialRepo 里。
  *   一个 family 下有 start-plan / individual / team 等多个 provider，共享同一份账号表。
  */
-export type AccountRotationProfile = "qoder" | "codebuddy" | ModelProviderFamilyId;
+export type AccountRotationProfile = "qoder" | "codebuddy" | "api-key" | ModelProviderFamilyId;
 
 export interface AccountRotationSettings {
   strategy: AccountRotationStrategy;
@@ -77,6 +79,38 @@ export const DEFAULT_ACCOUNT_ROTATION_SETTINGS: AccountRotationSettings = {
   failoverProviderCodes: [],
 };
 
+/**
+ * 通用 API Key 池的默认策略：既然是「一池 Key 轮着用」，默认就该是
+ * round-robin（每次请求换一个），且对 429 / 401 / 402 / 403 换 Key——
+ * Key 池里混着失效/限流的 Key 是常态，静默换下一把比直接把错误抛给用户更有用。
+ *
+ * 换 Key 这一项目前固定开启、不在 Key 池界面渲染（界面只管策略与粘性次数）。
+ */
+export const DEFAULT_API_KEY_ROTATION_SETTINGS: AccountRotationSettings = {
+  strategy: "round-robin",
+  stickyLimit: 1,
+  failoverOnError: true,
+  failoverStatusCodes: [429, 401, 402, 403],
+  failoverProviderCodes: [],
+};
+
+export function normalizeApiKeyRotationSettings(value: unknown): AccountRotationSettings {
+  const stored =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? normalizeAccountRotationSettings(value)
+      : undefined;
+  return {
+    strategy: stored?.strategy ?? DEFAULT_API_KEY_ROTATION_SETTINGS.strategy,
+    stickyLimit: stored?.stickyLimit ?? DEFAULT_API_KEY_ROTATION_SETTINGS.stickyLimit,
+    // 失败换 Key 不可关闭，一律按完整白名单开启。早期界面允许关掉或只勾部分状态码，
+    // 那些存量值不再生效：界面已经没有入口把它改回来，沿用会让「以为开着」的池子
+    // 静默不换。
+    failoverOnError: true,
+    failoverStatusCodes: [...DEFAULT_API_KEY_ROTATION_SETTINGS.failoverStatusCodes],
+    failoverProviderCodes: [],
+  };
+}
+
 const MIN_STICKY_LIMIT = 1;
 const MAX_STICKY_LIMIT = 20;
 
@@ -91,6 +125,64 @@ export interface AccountRotationCandidate {
   active: boolean;
 }
 
+/** Key 池候选的来源：api-key 型 access 里用得到的字段（结构兼容 provider 的 access 对象）。 */
+export interface ApiKeyPoolAccess {
+  /** 「API Key」栏：默认 Key，agent 静态兜底 / 拉模型 / 连通性测试用的那一把。 */
+  readonly apiKey?: string | null;
+  readonly apiKeys?: readonly {
+    readonly id: string;
+    readonly label?: string;
+    readonly key: string;
+  }[] | null;
+}
+
+/** 「API Key」栏的 Key 不在池里时，它作为候选使用的 id（与池内条目 id 撞上时顺延）。 */
+const API_KEY_FIELD_CANDIDATE_ID = "api-key";
+/** 该候选没有备注栏；账号列表与「使用详情」统一显示这个名字，否则会露出内部 id。 */
+const API_KEY_FIELD_CANDIDATE_DISPLAY_NAME = "API Key";
+
+/**
+ * XCode fork：通用 API Key 池的轮询候选。
+ *
+ * - 池内非空 Key 逐条成候选；
+ * - 「API Key」栏的 Key 不在池里时排最前、作为默认候选一起轮询：两处都填是用户的明确
+ *   意愿，不该因为开了池就被静默忽略；
+ * - 默认标记（fill-first 的首位）是与「API Key」栏相等的那条；栏位空着时池内第一条当默认；
+ * - 池里一把可用 Key 都没有返回 undefined：该供应商不走轮询，行为与单 Key 完全一致。
+ */
+export function buildApiKeyRotationCandidates(
+  access: ApiKeyPoolAccess,
+): AccountRotationCandidate[] | undefined {
+  const pool = (access.apiKeys ?? []).filter((entry) => entry.key.trim().length > 0);
+  if (pool.length === 0) return undefined;
+  const defaultKey = (access.apiKey ?? "").trim();
+  const candidates: AccountRotationCandidate[] = [];
+  if (defaultKey.length > 0 && !pool.some((entry) => entry.key.trim() === defaultKey)) {
+    const poolIds = new Set(pool.map((entry) => entry.id));
+    let id = API_KEY_FIELD_CANDIDATE_ID;
+    for (let n = 2; poolIds.has(id); n += 1) {
+      id = `${API_KEY_FIELD_CANDIDATE_ID}-${n}`;
+    }
+    candidates.push({
+      id,
+      displayName: API_KEY_FIELD_CANDIDATE_DISPLAY_NAME,
+      accessToken: defaultKey,
+      active: true,
+    });
+  }
+  pool.forEach((entry, index) => {
+    const key = entry.key.trim();
+    candidates.push({
+      id: entry.id,
+      displayName: entry.label?.trim() || `Key ${index + 1}`,
+      accessToken: key,
+      // 未设置默认时第一个当默认。
+      active: defaultKey.length > 0 ? key === defaultKey : index === 0,
+    });
+  });
+  return candidates;
+}
+
 export interface AccountRotationSelection {
   connectionId: string;
   accessToken: string;
@@ -102,7 +194,13 @@ export interface AccountRotationSelection {
   /** 选中候选是否为用户当前激活账号；失败换号重选到非激活账号时，调用方据此跟随切换登录态。 */
   active: boolean;
   /** 失败换号策略，随选号结果下发给 adapter；adapter 据此决定要不要重试。 */
-  failover: { enabled: boolean; statusCodes: number[]; providerCodes: string[] };
+  failover: {
+    enabled: boolean;
+    statusCodes: number[];
+    providerCodes: string[];
+    /** Key 池：5xx 与网络类瞬时失败也换号。 */
+    transient?: boolean;
+  };
 }
 
 export interface AccountRotationCandidateSource {
@@ -111,6 +209,11 @@ export interface AccountRotationCandidateSource {
     | {
         requestProfile: AccountRotationProfile;
         candidates: AccountRotationCandidate[];
+        /**
+         * 候选源自带的轮询设置（api-key 池：随 provider overlay 保存）。
+         * 给出时优先于独立轮询设置文件；qoder / codebuddy / 账号族不传。
+         */
+        settings?: AccountRotationSettings;
       }
     | undefined
   >;
@@ -185,6 +288,9 @@ export function createJsonFileAccountRotationStore(filePath: string): AccountRot
 interface ConnectionUsage {
   lastUsedAt?: string;
   consecutiveUseCount?: number;
+  /** XCode fork（Key 池）：429 指数退避的档位与最近一次失败时间；见 apiKeyPoolFailurePolicy。 */
+  backoffLevel?: number;
+  lastFailureAt?: string;
 }
 
 interface ProviderRotationState {
@@ -250,6 +356,65 @@ function lockTtlMs(lastFailure: {
         ? 10 * 60_000
         : undefined;
   }
+}
+
+function legacyLockPolicy(lastFailure: {
+  statusCode?: number;
+  providerErrorCode?: string;
+}): { ttl?: number; backoffLevel?: number } {
+  const ttl = lockTtlMs(lastFailure);
+  return ttl === undefined ? {} : { ttl };
+}
+
+/**
+ * XCode fork：通用 Key 池失败时换 Key 的状态码，对齐 9router 的状态码规则
+ * （`open-sse/config/errorConfig.js` 的 ERROR_RULES）。404 也算：某个 Key 的套餐里
+ * 没有这个模型时，换一把 Key 往往就能用。
+ */
+export const API_KEY_POOL_FAILOVER_STATUS_CODES: readonly number[] = [429, 401, 402, 403, 404];
+
+/** 429 指数退避：2s、4s、8s … 封顶 5 分钟（与 9router 的 BACKOFF_CONFIG 同值）。 */
+const RATE_LIMIT_BACKOFF_BASE_MS = 2_000;
+const RATE_LIMIT_BACKOFF_MAX_MS = 5 * 60_000;
+const RATE_LIMIT_BACKOFF_MAX_LEVEL = 15;
+/** 凭据 / 权限 / 资源本身的问题：冷却 2 分钟。 */
+const CREDENTIAL_COOLDOWN_MS = 2 * 60_000;
+/** 5xx 与网络类瞬时故障：冷却 30 秒。 */
+const TRANSIENT_COOLDOWN_MS = 30_000;
+
+/**
+ * Key 池某把 Key 失败后的冷却，对齐 9router 的规则：
+ * - 429：指数退避，连续被限流逐级加码。9router 在请求成功时把档位清零；这里没有成功回报，
+ *   改用时间窗近似——上一次失败早于最长冷却时视为中间成功过，从头计；
+ * - 401 / 402 / 403 / 404：冷却 2 分钟；
+ * - 5xx 与没有 HTTP 状态码的网络类失败：冷却 30 秒（每把 Key 可以绑不同的代理，线路故障是
+ *   Key 级的）；
+ * - 其余 4xx：请求自身的问题，与 Key 无关，不冷却。
+ */
+export function apiKeyPoolFailurePolicy(
+  lastFailure: { statusCode?: number },
+  usage: ConnectionUsage | undefined,
+  now: number,
+): { ttl?: number; backoffLevel?: number } {
+  const status = lastFailure.statusCode;
+  if (status === 429) {
+    const previousAt = usage?.lastFailureAt ? Date.parse(usage.lastFailureAt) : Number.NaN;
+    const withinWindow = Number.isFinite(previousAt) && now - previousAt < RATE_LIMIT_BACKOFF_MAX_MS;
+    const level = withinWindow
+      ? Math.min((usage?.backoffLevel ?? 0) + 1, RATE_LIMIT_BACKOFF_MAX_LEVEL)
+      : 1;
+    return {
+      ttl: Math.min(RATE_LIMIT_BACKOFF_BASE_MS * 2 ** (level - 1), RATE_LIMIT_BACKOFF_MAX_MS),
+      backoffLevel: level,
+    };
+  }
+  if (status === 401 || status === 402 || status === 403 || status === 404) {
+    return { ttl: CREDENTIAL_COOLDOWN_MS };
+  }
+  if (status === undefined || status >= 500) {
+    return { ttl: TRANSIENT_COOLDOWN_MS };
+  }
+  return {};
 }
 
 export function normalizeAccountRotationSettings(
@@ -442,22 +607,34 @@ export function createAccountRotationService(
         const resolved = await dependencies.source.listCandidates(input.providerId);
         if (!resolved) return undefined;
         if (resolved.candidates.length === 0) return undefined;
-        const settings = await readSettings(input.providerId);
+        // api-key 池的策略随 provider overlay 下发，不读独立设置文件；
+        // 其它画像仍走 account-rotation.json（UI 的「账号轮询」卡片写的也是它）。
+        const settings = resolved.settings ?? (await readSettings(input.providerId));
         const state = await readProviderState(input.providerId);
         const now = Date.now();
 
         // 先落失败证据（模型锁），再参与选择：同一请求的下一次 attempt 会跳过它。
         const failedId = input.lastFailure?.connectionId;
         if (failedId) {
-          const ttl = lockTtlMs({
-            statusCode: input.lastFailure?.statusCode,
-            providerErrorCode: input.lastFailure?.providerErrorCode,
-          });
-          if (ttl !== undefined) {
+          const apiKeyPool = resolved.requestProfile === "api-key";
+          const policy = apiKeyPool
+            ? apiKeyPoolFailurePolicy(input.lastFailure ?? {}, state.connections[failedId], now)
+            : legacyLockPolicy({
+                statusCode: input.lastFailure?.statusCode,
+                providerErrorCode: input.lastFailure?.providerErrorCode,
+              });
+          if (policy.ttl !== undefined) {
             state.locks[input.modelId] = {
               ...(state.locks[input.modelId] ?? {}),
-              [failedId]: now + ttl,
+              [failedId]: now + policy.ttl,
             };
+            if (apiKeyPool) {
+              state.connections[failedId] = {
+                ...state.connections[failedId],
+                backoffLevel: policy.backoffLevel ?? state.connections[failedId]?.backoffLevel,
+                lastFailureAt: new Date(now).toISOString(),
+              };
+            }
           }
         }
         // 清理过期锁，避免状态无限增长。
@@ -510,12 +687,16 @@ export function createAccountRotationService(
             // 家族账号（zai/bigmodel）的上游业务错误包在 HTTP 200 里，状态码白名单
             // 对它们无意义；且政策是只有额度耗尽才换号、其余错误走重试——所以家族
             // 画像不下发状态码触发，只下发业务码（额度 1005）。api-key 型供应商
-            // （Qoder / CodeBuddy）的错误是真实 HTTP 状态码，继续走状态码白名单。
+            // （Qoder / CodeBuddy / 通用 API Key 池）的错误是真实 HTTP 状态码，
+            // 继续走状态码白名单；Key 池另有固定的 9router 规则（含 404 与瞬时失败）。
             statusCodes:
               resolved.requestProfile === "qoder" || resolved.requestProfile === "codebuddy"
                 ? settings.failoverStatusCodes
-                : [],
+                : resolved.requestProfile === "api-key"
+                  ? [...API_KEY_POOL_FAILOVER_STATUS_CODES]
+                  : [],
             providerCodes: settings.failoverProviderCodes,
+            ...(resolved.requestProfile === "api-key" ? { transient: true } : {}),
           },
         };
       });

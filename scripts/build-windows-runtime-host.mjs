@@ -1,13 +1,19 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
 const source = join(root, "scripts/windows-runtime-host");
+export const windowsUpdateSignatureFilename = "zcode-update-signature.exe";
+const binaryDigests = {
+  "zcode-runtime-host.exe": "binary",
+  "zcode-installer-process-helper.exe": "installerProcessHelper",
+};
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 export function resolveRuntimeHostBuild(
   arch,
@@ -48,6 +54,22 @@ async function sourceDigest() {
   return hash.digest("hex");
 }
 
+async function buildSourceDigests(withUpdateSignature) {
+  return {
+    source: await sourceDigest(),
+    ...(withUpdateSignature
+      ? { updateSignatureSource: digest(await readFile(join(source, "update-signature.cpp"))) }
+      : {}),
+  };
+}
+
+function runtimeHostBinaries(withUpdateSignature) {
+  return Object.entries({
+    ...binaryDigests,
+    ...(withUpdateSignature ? { [windowsUpdateSignatureFilename]: "updateSignature" } : {}),
+  });
+}
+
 function run(args) {
   return new Promise((resolveRun, reject) => {
     const child = spawn(process.env.CMAKE || "cmake", args, { stdio: "inherit" });
@@ -61,10 +83,8 @@ function run(args) {
 /**
  * MinGW 直编回退（本机无 VS2022/CMake 时的等价路径）。
  *
- * 两个 cpp 只依赖 windows.h / tlhelp32.h，CMakeLists 里除 C++17、-municode(wmain)、
- * 静态链接外没有别的条件；直接 g++ 编译出的 PE 与 MSVC 构建功能等价（已跑过
- * ready → started → close/empty 全流程握手验证）。GNU ld 无法在含中文的路径上写输出，
- * 所以先在 ASCII 临时目录编译再拷回 outputDir。
+ * 产物只依赖 windows.h / tlhelp32.h；CMakeLists 里除 C++17、-municode(wmain)、静态链接外
+ * 没有别的条件。GNU ld 无法在含中文的路径上写输出，所以先在 ASCII 临时目录编译再拷回。
  */
 function cmakeAvailable() {
   const cmake = process.env.CMAKE || "cmake";
@@ -78,14 +98,14 @@ function cmakeAvailable() {
 
 function findMingwGxx(arch) {
   if (process.env.ZCODE_WINDOWS_CXX) return process.env.ZCODE_WINDOWS_CXX;
-  const roots = [process.env.MINGW_ROOT, "D:/mingw64", "C:/mingw64", "C:/msys64/mingw64"]
-    .filter(Boolean);
+  const roots = [process.env.MINGW_ROOT, "D:/mingw64", "C:/mingw64", "C:/msys64/mingw64"].filter(
+    Boolean,
+  );
   const name = arch === "arm64" ? "aarch64-w64-mingw32-g++.exe" : "x86_64-w64-mingw32-g++.exe";
   for (const root of roots) {
     const candidate = join(root, "bin", name);
     if (existsSync(candidate)) return candidate;
   }
-  // 最后回退到 PATH
   try {
     execFileSync(name, ["--version"], { stdio: "ignore" });
     return name;
@@ -94,7 +114,17 @@ function findMingwGxx(arch) {
   }
 }
 
-async function buildWithMingw({ arch, outputDir, work }) {
+const MINGW_SOURCE_BY_BINARY = {
+  "zcode-runtime-host.exe": "main.cpp",
+  "zcode-installer-process-helper.exe": "installer-process-helper.cpp",
+  [windowsUpdateSignatureFilename]: "update-signature.cpp",
+};
+// CMakeLists 只为 update-signature 额外链接 wintrust/crypt32；直编回退必须对齐。
+const MINGW_LIBS_BY_BINARY = {
+  [windowsUpdateSignatureFilename]: ["-lwintrust", "-lcrypt32"],
+};
+
+async function buildWithMingw({ arch, outputDir, work, binaries, manifest }) {
   const gxx = findMingwGxx(arch);
   if (!gxx) {
     throw new Error(
@@ -102,57 +132,66 @@ async function buildWithMingw({ arch, outputDir, work }) {
     );
   }
   const flags = [
-    "-std=c++17", "-O2", "-Wall", "-Wextra", "-municode", "-static",
-    "-static-libgcc", "-static-libstdc++",
+    "-std=c++17",
+    "-O2",
+    "-Wall",
+    "-Wextra",
+    "-municode",
+    "-static",
+    "-static-libgcc",
+    "-static-libstdc++",
   ];
-  // GNU ld 打不开含中文的输出路径，编译到 work（os.tmpdir，纯 ASCII）再拷回。
-  for (const [src, out] of [
-    ["main.cpp", "zcode-runtime-host.exe"],
-    ["installer-process-helper.cpp", "zcode-installer-process-helper.exe"],
-  ]) {
-    execFileSync(gxx, [...flags, "-o", join(work, out), join(source, src)], { stdio: "inherit" });
+  for (const [name] of binaries) {
+    const sourceName = MINGW_SOURCE_BY_BINARY[name];
+    if (!sourceName) throw new Error(`No MinGW source mapping for ${name}`);
+    execFileSync(
+      gxx,
+      [
+        ...flags,
+        "-o",
+        join(work, name),
+        join(source, sourceName),
+        // GNU ld 按命令行顺序解析静态库，库必须出现在对象文件之后。
+        ...(MINGW_LIBS_BY_BINARY[name] ?? []),
+      ],
+      { stdio: "inherit" },
+    );
   }
   await mkdir(outputDir, { recursive: true });
-  for (const out of ["zcode-runtime-host.exe", "zcode-installer-process-helper.exe"]) {
-    await copyFile(join(work, out), join(outputDir, out));
+  for (const [name, key] of binaries) {
+    const bytes = await readFile(join(work, name));
+    verifyRuntimeHostPe(bytes, arch);
+    manifest[key] = digest(bytes);
+    await writeFile(join(outputDir, name), bytes);
   }
-  const hostBytes = await readFile(join(outputDir, "zcode-runtime-host.exe"));
-  const helperBytes = await readFile(join(outputDir, "zcode-installer-process-helper.exe"));
-  verifyRuntimeHostPe(hostBytes, arch);
-  verifyRuntimeHostPe(helperBytes, arch);
-  await writeFile(
-    join(outputDir, "build.json"),
-    JSON.stringify({
-      source: await sourceDigest(),
-      binary: createHash("sha256").update(hostBytes).digest("hex"),
-      installerProcessHelper: createHash("sha256").update(helperBytes).digest("hex"),
-    }),
-  );
+  await writeFile(join(outputDir, "build.json"), JSON.stringify(manifest));
 }
 
-export async function isRuntimeHostReady(outputDir, arch) {
+export async function isRuntimeHostReady(outputDir, arch, { withUpdateSignature = false } = {}) {
   try {
-    const hostBytes = await readFile(join(outputDir, "zcode-runtime-host.exe"));
-    const helperBytes = await readFile(join(outputDir, "zcode-installer-process-helper.exe"));
-    verifyRuntimeHostPe(hostBytes, arch);
-    verifyRuntimeHostPe(helperBytes, arch);
     const manifest = JSON.parse(await readFile(join(outputDir, "build.json"), "utf8"));
-    return (
-      manifest.source === (await sourceDigest()) &&
-      manifest.binary === createHash("sha256").update(hostBytes).digest("hex") &&
-      manifest.installerProcessHelper === createHash("sha256").update(helperBytes).digest("hex")
-    );
+    for (const [key, value] of Object.entries(await buildSourceDigests(withUpdateSignature))) {
+      if (manifest[key] !== value) return false;
+    }
+    for (const [name, key] of runtimeHostBinaries(withUpdateSignature)) {
+      const bytes = await readFile(join(outputDir, name));
+      verifyRuntimeHostPe(bytes, arch);
+      if (manifest[key] !== digest(bytes)) return false;
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
-export async function buildRuntimeHost({ arch, outputDir }) {
+export async function buildRuntimeHost({ arch, outputDir, withUpdateSignature = false }) {
   const plan = resolveRuntimeHostBuild(arch);
+  const binaries = runtimeHostBinaries(withUpdateSignature);
+  const manifest = await buildSourceDigests(withUpdateSignature);
   const work = await mkdtemp(join(tmpdir(), "zcode-runtime-host-"));
   try {
     if (!cmakeAvailable()) {
-      await buildWithMingw({ arch, outputDir, work });
+      await buildWithMingw({ arch, outputDir, work, binaries, manifest });
       return;
     }
     await run(["-S", source, "-B", work, ...plan.configureArgs, "-DCMAKE_BUILD_TYPE=Release"]);
@@ -162,31 +201,20 @@ export async function buildRuntimeHost({ arch, outputDir }) {
       "--config",
       "Release",
       "--target",
-      "zcode-runtime-host",
-      "zcode-installer-process-helper",
+      ...binaries.map(([name]) => name.slice(0, -4)),
     ]);
     const releaseDir = join(work, ...(process.platform === "win32" ? ["Release"] : []));
-    const hostBytes = await readFile(join(releaseDir, "zcode-runtime-host.exe"));
-    const helperBytes = await readFile(join(releaseDir, "zcode-installer-process-helper.exe"));
-    verifyRuntimeHostPe(hostBytes, arch);
-    verifyRuntimeHostPe(helperBytes, arch);
-    await mkdir(outputDir, { recursive: true });
-    await copyFile(
-      join(releaseDir, "zcode-runtime-host.exe"),
-      join(outputDir, "zcode-runtime-host.exe"),
-    );
-    await copyFile(
-      join(releaseDir, "zcode-installer-process-helper.exe"),
-      join(outputDir, "zcode-installer-process-helper.exe"),
-    );
-    await writeFile(
-      join(outputDir, "build.json"),
-      JSON.stringify({
-        source: await sourceDigest(),
-        binary: createHash("sha256").update(hostBytes).digest("hex"),
-        installerProcessHelper: createHash("sha256").update(helperBytes).digest("hex"),
+    const outputs = await Promise.all(
+      binaries.map(async ([name, key]) => {
+        const bytes = await readFile(join(releaseDir, name));
+        verifyRuntimeHostPe(bytes, arch);
+        manifest[key] = digest(bytes);
+        return [name, bytes];
       }),
     );
+    await mkdir(outputDir, { recursive: true });
+    for (const [name, bytes] of outputs) await writeFile(join(outputDir, name), bytes);
+    await writeFile(join(outputDir, "build.json"), JSON.stringify(manifest));
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -201,9 +229,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const outputDir =
     args.find((arg) => arg.startsWith("--output-dir="))?.slice(13) ||
     join(root, "packages/desktop/bundled-tools", `win32-${arch}`, "runtime-host");
+  const withUpdateSignature = args.includes("--with-update-signature");
   if (!args.includes("--if-windows") || process.platform === "win32") {
-    if (!args.includes("--ensure") || !(await isRuntimeHostReady(outputDir, arch))) {
-      await buildRuntimeHost({ arch, outputDir });
+    if (
+      !args.includes("--ensure") ||
+      !(await isRuntimeHostReady(outputDir, arch, { withUpdateSignature }))
+    ) {
+      await buildRuntimeHost({ arch, outputDir, withUpdateSignature });
     }
   }
 }

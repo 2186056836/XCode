@@ -27,6 +27,7 @@ import {
   type BrowserViewportSize,
 } from "@zcode/shared";
 import { executeBrowserCommandOnView, type ControlledView } from "./browserCommandExecutor.js";
+import { sanitizeBrowserMetaUrl } from "./browserCommandState.js";
 import type { ControlledViewKeyInputEvent } from "./browserCommandTypes.js";
 import { executeIabPlaywrightLocator } from "./browserPlaywrightLocatorExecutor.js";
 import { recordBrowserVideo, type BrowserWebmRecorderFactory } from "./browserVideoRecorder.js";
@@ -652,6 +653,14 @@ export class BrowserGuestManager {
 
     if (this.closedTabIds.has(tabId)) {
       this.log?.(`[browser-use] attachGuest rejected tabId=${tabId} reason=closed`);
+      // Bug 根因：别的 workspace 里残留的同 tabId 壳重新挂载时，<webview> 会新建 guest 并按恢复 URL 加载。
+      // 旧实现只拒绝不清理，这个 guest 不受 main 管理（不静音、不关闭），页面会一直在后台播放。
+      // 与 rejectGuestAttach 相同，被拒绝的 incoming guest 必须关闭。
+      try {
+        guest.close({ waitForBeforeUnload: false });
+      } catch (error) {
+        this.warn(`browser guest close failed tabId=${tabId}`, error);
+      }
       return { ok: false, reason: "closed", recoveryRequested: false };
     }
     // 兼容旧 renderer：未经历 create request 的 key 只进入 legacy scope。
@@ -4870,22 +4879,5 @@ function normalizeDialogType(type: string | undefined): BrowserDialog["type"] {
       return type;
     default:
       return "alert";
-  }
-}
-
-/** Browser response meta 会进入模型轨迹和调试日志；只保留 origin/path，绝不携带 credential/query/hash。 */
-export function sanitizeBrowserMetaUrl(value: string): string | undefined {
-  if (!value) return undefined;
-  try {
-    const url = new URL(value);
-    url.username = "";
-    url.password = "";
-    url.search = "";
-    url.hash = "";
-    const sanitized = url.toString();
-    return url.pathname === "/" ? sanitized.slice(0, -1) : sanitized;
-  } catch {
-    // about:blank 等合法 opaque URL 也可由 URL 解析；无法解析的页面内部串不应进入 meta。
-    return undefined;
   }
 }

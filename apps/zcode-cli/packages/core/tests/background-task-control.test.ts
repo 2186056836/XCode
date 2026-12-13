@@ -499,15 +499,14 @@ describe("background task control", () => {
       async runExploreAgent(request, options) {
         await request.onSessionReady?.();
         return await new Promise((_, reject) => {
-          options?.signal?.addEventListener(
-            "abort",
-            () => {
-              abortObserved = true;
-              aborted.resolve();
-              reject(options.signal?.reason ?? new Error("aborted"));
-            },
-            { once: true },
-          );
+          const onAbort = () => {
+            abortObserved = true;
+            aborted.resolve();
+            reject(options?.signal?.reason ?? new Error("aborted"));
+          };
+          // 停止入口在提交 killed 的同一段同步代码里取消 child，可能早于这里挂上监听。
+          if (options?.signal?.aborted) onAbort();
+          else options?.signal?.addEventListener("abort", onAbort, { once: true });
         });
       },
     });
@@ -555,12 +554,13 @@ describe("background task control", () => {
           subagentResult: { status: "killed" },
         },
       ]);
-      expect(notificationArtifactStates).toEqual([
-        expect.objectContaining({
-          exists: true,
-          content: expect.stringContaining("Background agent task stopped."),
-        }),
-      ]);
+      // killed 通知与提交 killed 在同一段同步代码里入队，停止产物之后才写（07-subagent.md 后台流程第 7 步
+      // 「停止的顺序」）：入队时文件还不存在，停止结束时已写好。
+      expect(notificationArtifactStates).toEqual([{ exists: false, content: "" }]);
+      const stoppedOutputFile = notifications[0]!.match(
+        /<output-file>([^<]+)<\/output-file>/u,
+      )?.[1];
+      expect(readFileSync(stoppedOutputFile!, "utf8")).toContain("Background agent task stopped.");
       expect(backgroundCompletedAbortStates).toEqual([true]);
       expect(
         emittedEvents.filter((event) => event.type === SessionEventType.BackgroundTaskCompleted),
@@ -596,14 +596,13 @@ describe("background task control", () => {
         async runExploreAgent(request, options) {
           await request.onSessionReady?.();
           return await new Promise((_, reject) => {
-            options?.signal?.addEventListener(
-              "abort",
-              () => {
-                aborted.resolve();
-                reject(options.signal?.reason ?? new Error("aborted"));
-              },
-              { once: true },
-            );
+            const onAbort = () => {
+              aborted.resolve();
+              reject(options?.signal?.reason ?? new Error("aborted"));
+            };
+            // 停止入口在提交 killed 的同一段同步代码里取消 child，可能早于这里挂上监听。
+            if (options?.signal?.aborted) onAbort();
+            else options?.signal?.addEventListener("abort", onAbort, { once: true });
           });
         },
       });
@@ -733,15 +732,14 @@ describe("background task control", () => {
       async runExploreAgent(request, options) {
         await request.onSessionReady?.();
         return await new Promise((_, reject) => {
-          options?.signal?.addEventListener(
-            "abort",
-            () => {
-              abortObserved = true;
-              aborted.resolve();
-              reject(options.signal?.reason ?? new Error("aborted"));
-            },
-            { once: true },
-          );
+          const onAbort = () => {
+            abortObserved = true;
+            aborted.resolve();
+            reject(options?.signal?.reason ?? new Error("aborted"));
+          };
+          // 停止入口在提交 killed 的同一段同步代码里取消 child，可能早于这里挂上监听。
+          if (options?.signal?.aborted) onAbort();
+          else options?.signal?.addEventListener("abort", onAbort, { once: true });
         });
       },
     });
@@ -930,14 +928,13 @@ describe("background task control", () => {
       async runExploreAgent(request, options) {
         await request.onSessionReady?.();
         return await new Promise((_, reject) => {
-          options?.signal?.addEventListener(
-            "abort",
-            () => {
-              aborted.resolve();
-              reject(options.signal?.reason ?? new Error("aborted"));
-            },
-            { once: true },
-          );
+          const onAbort = () => {
+            aborted.resolve();
+            reject(options?.signal?.reason ?? new Error("aborted"));
+          };
+          // 停止入口在提交 killed 的同一段同步代码里取消 child，可能早于这里挂上监听。
+          if (options?.signal?.aborted) onAbort();
+          else options?.signal?.addEventListener("abort", onAbort, { once: true });
         });
       },
     });
@@ -1024,9 +1021,10 @@ describe("background task control", () => {
       async runExploreAgent(request, options) {
         await request.onSessionReady?.();
         return await new Promise((_, reject) => {
-          options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
-            once: true,
-          });
+          const onAbort = () => reject(options?.signal?.reason);
+          // 停止入口在提交 killed 的同一段同步代码里取消 child，可能早于这里挂上监听。
+          if (options?.signal?.aborted) onAbort();
+          else options?.signal?.addEventListener("abort", onAbort, { once: true });
         });
       },
     });
@@ -1108,9 +1106,10 @@ describe("background task control", () => {
       async runExploreAgent(request, options) {
         await request.onSessionReady?.();
         return await new Promise((_, reject) => {
-          options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
-            once: true,
-          });
+          const onAbort = () => reject(options?.signal?.reason);
+          // 停止入口在提交 killed 的同一段同步代码里取消 child，可能早于这里挂上监听。
+          if (options?.signal?.aborted) onAbort();
+          else options?.signal?.addEventListener("abort", onAbort, { once: true });
         });
       },
     });
@@ -1168,9 +1167,10 @@ describe("background task control", () => {
       async runExploreAgent(request, options) {
         await request.onSessionReady?.();
         return await new Promise((_, reject) => {
-          options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
-            once: true,
-          });
+          const onAbort = () => reject(options?.signal?.reason);
+          // 停止入口在提交 killed 的同一段同步代码里取消 child，可能早于这里挂上监听。
+          if (options?.signal?.aborted) onAbort();
+          else options?.signal?.addEventListener("abort", onAbort, { once: true });
         });
       },
     });
@@ -1183,6 +1183,8 @@ describe("background task control", () => {
           modelId: createModelId("parent-model"),
         },
         workingDirectory: outputRootDir,
+        // 这个用例停的是前台 Agent，关闭「Agent 总在后台」开关（07-subagent.md「ZCode 当前实现」）。
+        subagents: { alwaysBackground: false },
       },
       {
         eventStore: createTestSessionEventStore(),
@@ -1592,6 +1594,165 @@ describe("background task control", () => {
       taskId: "bash_terminal_log",
       toolCallId: "tool_bash_terminal_log",
     });
+  });
+
+  it.each([
+    { settledBeforeTracking: true, expected: [] },
+    { settledBeforeTracking: false, expected: [SessionEventType.BackgroundTaskStarted] },
+  ])(
+    "writes BackgroundTaskStarted for an Agent launch only while the runner has not settled it (settled first: $settledBeforeTracking)",
+    async ({ settledBeforeTracking, expected }) => {
+      const sessionId = createSessionId(
+        `background-control-agent-settled-${settledBeforeTracking}`,
+      );
+      const turnId = createTurnId(`turn_background_control_agent_settled_${settledBeforeTracking}`);
+      const runtimeTaskRegistry = new InMemoryRuntimeTaskRegistry();
+      runtimeTaskRegistry.register({
+        agentId: "agent_settled",
+        agentType: "general-purpose",
+        description: "research",
+        isBackgrounded: true,
+        outputFile: "/tmp/agent_settled/output.txt",
+        parentToolCallId: "tool_agent_settled",
+        startedAt: new Date(0),
+        status: "running",
+        taskId: "agent_settled",
+        taskType: "local_agent",
+        type: "local_agent",
+      } as never);
+      // runner 收口：改成终态并发出通知（它自己的 BackgroundTaskCompleted 不经 tracker）。
+      const settle = () =>
+        runtimeTaskRegistry.update("agent_settled", (task) => ({
+          ...task,
+          completedAt: new Date(1),
+          notified: true,
+          status: "completed",
+        }));
+      // 转后台与 child 结束几乎同时发生：tracker 开始追踪前 runner 已收口。
+      if (settledBeforeTracking) settle();
+      const events: SessionEventType[] = [];
+      const tracker = new BackgroundTaskTracker({
+        emitEvent: async (event) => {
+          events.push(event.type);
+          // 正常顺序：Started 写入之后 runner 才收口。
+          if (event.type === SessionEventType.BackgroundTaskStarted) settle();
+        },
+        getWorkingDirectory: () => "/tmp",
+        getWorkspaceRoot: () => "/tmp",
+        readFileState: new Map(),
+        runtimeScope: "main",
+        runtimeTaskRegistry,
+        sessionId,
+        subagentPort: {
+          getTask: async (taskId: string) => runtimeTaskRegistry.get(taskId),
+        },
+      } as never);
+
+      await tracker.trackBackgroundTask(
+        {
+          id: "tool_agent_settled",
+          input: { description: "research", prompt: "research" },
+          name: "Agent",
+        } as never,
+        { agentId: "agent_settled", status: "async_launched" },
+        {
+          traceId: "trace_background_control_agent_settled",
+          spanId: "span_background_control_agent_settled",
+          sessionId,
+          turnId,
+        },
+        turnId,
+      );
+
+      // 两种顺序下完成事件与通知都只由 runner 发；tracker 读到已通知的终态即停止，不补写任何事件。
+      expect(events).toEqual(expected);
+    },
+  );
+
+  it("does not write BackgroundTaskStarted after a run_in_background Agent whose child already finished", async () => {
+    const sessionId = createSessionId("background-control-agent-finished-before-tracking");
+    const eventStore = createTestSessionEventStore();
+    const settled = deferred();
+    // Agent 的 ToolCallResult 写入等到 runner 写完 BackgroundTaskCompleted 才返回：child 在 tracker 开始追踪前结束。
+    const gatedEventStore = new Proxy(eventStore, {
+      get(target, property, receiver) {
+        if (property === "append") {
+          return async (event: SessionEvent) => {
+            const stored = await target.append(event);
+            if (event.type === SessionEventType.BackgroundTaskCompleted) settled.resolve();
+            if (
+              event.type === SessionEventType.ToolCallResult &&
+              (event.payload as { toolCallId?: string }).toolCallId === "call_background_agent"
+            )
+              await settled.promise;
+            return stored;
+          };
+        }
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as typeof eventStore;
+    let parentCalls = 0;
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {
+        mode: "yolo",
+        modelSelection: {
+          providerId: createModelProviderId("provider-test"),
+          modelId: createModelId("parent-model"),
+        },
+        titleGeneration: { enabled: false },
+        workingDirectory: "/workspace/project",
+      },
+      {
+        eventStore: gatedEventStore,
+        modelFactory: createTestModelFactory({
+          async generateText(request: any) {
+            const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2 };
+            if (!(request.tools ?? []).some((tool: any) => tool.name === "Agent"))
+              return { finishReason: "stop", text: "child finished fast", usage };
+            parentCalls += 1;
+            if (parentCalls > 1) return { finishReason: "stop", text: "parent reply", usage };
+            return {
+              finishReason: "tool-calls",
+              text: "",
+              toolCalls: [
+                {
+                  id: "call_background_agent",
+                  name: "Agent",
+                  input: {
+                    description: "Fast background child",
+                    prompt: "Finish at once.",
+                    run_in_background: true,
+                    subagent_type: "general-purpose",
+                  },
+                },
+              ],
+              usage,
+            };
+          },
+        } as never),
+      },
+    );
+    try {
+      await runtime.executeTurn("Launch one background agent.");
+      await waitForCondition(async () =>
+        (await eventStore.getEvents(sessionId)).some(
+          (event) => event.type === SessionEventType.BackgroundTaskCompleted,
+        ),
+      );
+      const lifecycle = (await eventStore.getEvents(sessionId))
+        .filter(
+          (event) =>
+            event.type === SessionEventType.BackgroundTaskStarted ||
+            event.type === SessionEventType.BackgroundTaskCompleted,
+        )
+        .map((event) => event.type);
+      // 后台工作的最后一条生命周期事件是完成，面板不会停在运行中。
+      expect(lifecycle).toEqual([SessionEventType.BackgroundTaskCompleted]);
+    } finally {
+      await runtime.close();
+    }
   });
 });
 
@@ -2741,4 +2902,81 @@ describe("dwf 停止分支记录 stopInitiator", () => {
     expect(plain).toEqual(["dwfrun-stop:none"]);
     expect(system.registry.get("dwfrun-stop")?.stopInitiator).toBeUndefined();
   });
+});
+
+it("hasRuntimeTask 只读本实例的登记表：有记录就算有，终态也算，移除后没有", () => {
+  // 子代理目录查询用它判断「父会话当前 runtime 没有这个任务」（ZCT-2124781830852980736）。
+  const sessionId = createSessionId("background-control-has-runtime-task");
+  const registry = new InMemoryRuntimeTaskRegistry();
+  const runtime: AgentRuntime = createTestAgentRuntime(
+    sessionId,
+    { workingDirectory: "/tmp/zcode-background-control" },
+    { eventStore: createTestSessionEventStore(), runtimeTaskRegistry: registry },
+  );
+
+  expect(runtime.hasRuntimeTask("agent_has_task")).toBe(false);
+  // 不写 isBackgrounded：父 runtime 的停滞提醒钟只跟踪「后台运行中」的 Agent，而下面的 startedAt 是 1970 年，
+  // 钟会立即到期。登记表里有没有记录与这个字段无关，不去招惹这口钟。
+  registry.register({
+    agentId: "agent_has_task",
+    agentType: "general-purpose",
+    description: "Review",
+    startedAt: new Date(1),
+    status: "running",
+    taskId: "agent_has_task",
+    type: "local_agent",
+  });
+  expect(runtime.hasRuntimeTask("agent_has_task")).toBe(true);
+
+  // 终态记录仍算有：收尾先认领终态、后写 metadata.json，这段时间文件可能还是旧值，不能据它取状态。
+  registry.update("agent_has_task", (task) => ({
+    ...task,
+    completedAt: new Date(2),
+    status: "completed",
+  }));
+  expect(runtime.hasRuntimeTask("agent_has_task")).toBe(true);
+  expect(runtime.hasRunningBackgroundTasks()).toBe(false);
+
+  registry.remove("agent_has_task");
+  expect(runtime.hasRuntimeTask("agent_has_task")).toBe(false);
+});
+
+it("hasRuntimeTask 不把 SendMessage 冷恢复失败后写回的占位快照算作本实例的任务", () => {
+  // 修复原因（2026-11-24，终审）：冷恢复失败时 runner 把按 metadata.json 重建的终态快照写回登记表。
+  // 本实例没有它的任何事件；子代理目录把它当作「有记录」，停在工具调用上的子代理又显示成 running。
+  // 完整链路的回归见 bootstrap tests/subagent-directory-runtime-rebuild.test.ts。
+  const sessionId = createSessionId("background-control-restored-snapshot");
+  const registry = new InMemoryRuntimeTaskRegistry();
+  const runtime: AgentRuntime = createTestAgentRuntime(
+    sessionId,
+    { workingDirectory: "/tmp/zcode-background-control" },
+    { eventStore: createTestSessionEventStore(), runtimeTaskRegistry: registry },
+  );
+
+  registry.register({
+    agentId: "agent_restored",
+    agentType: "general-purpose",
+    description: "Review",
+    isBackgrounded: true,
+    startedAt: new Date(1),
+    status: "killed",
+    taskId: "agent_restored",
+    type: "local_agent",
+    restoredFromRunMetadata: true,
+  });
+  // 快照仍在登记表里：之后的 SendMessage 还要读它。
+  expect(registry.get("agent_restored")).toBeDefined();
+  expect(runtime.hasRuntimeTask("agent_restored")).toBe(false);
+
+  // 恢复成功时登记的是新的 running 快照，不带标记：它才是本实例的任务。不写 isBackgrounded 的原因见上一条用例。
+  registry.register({
+    agentId: "agent_restored",
+    agentType: "general-purpose",
+    description: "Review",
+    startedAt: new Date(2),
+    status: "running",
+    taskId: "agent_restored",
+    type: "local_agent",
+  });
+  expect(runtime.hasRuntimeTask("agent_restored")).toBe(true);
 });

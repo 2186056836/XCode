@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   getProviderFormApiKey,
+  getProviderFormApiKeys,
+  getProviderFormKeyRotation,
   getProviderFormLabel,
   type ProviderSettingsFormProvider,
   type ProviderSettingsFormModel,
@@ -12,8 +14,10 @@ import {
   isApiKeyAccess,
   type ModelConfigObject,
   type ModelConfigResolution,
+  type ProviderApiKeyEntry,
   type ProviderApiType,
   type ProviderConfigObject,
+  type ProviderKeyRotation,
   type SavePersonalModelDraftInput,
 } from "@zcode/provider";
 import { logger } from "@/logger.js";
@@ -23,6 +27,7 @@ import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { isImeComposingKeyEvent } from "@/lib/imeComposition.js";
 import { readProviderModelMetaTable } from "@/lib/qoderModelDisplayNames.js";
 import { resolvePendingProviderDraftSave, type ProviderDraftValues } from "./ProviderDraftSave.js";
+import { ProviderApiKeyPoolSection } from "./ProviderApiKeyPoolSection.js";
 import {
   ProviderApiKeySection,
   ProviderCardHeader,
@@ -234,6 +239,10 @@ export function InlineEditableProviderCard({
   const [baseUrlValue, setBaseUrlValue] = useState(provider.config.api?.baseUrl ?? "");
   const [apiKeyValue, setApiKeyValue] = useState(getProviderFormApiKey(provider));
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
+  const [apiKeysValue, setApiKeysValue] = useState(getProviderFormApiKeys(provider));
+  const [keyRotationValue, setKeyRotationValue] = useState(
+    getProviderFormKeyRotation(provider),
+  );
   const [savingEnabled, setSavingEnabled] = useState(false);
   const authoritativeModels = useMemo(
     () => resolveVisibleProviderModelsForEdit(provider),
@@ -274,12 +283,16 @@ export function InlineEditableProviderCard({
     apiFormat: provider.config.api?.type ?? DEFAULT_PERSONAL_PROVIDER_API_FORMAT,
     baseUrlValue: provider.config.api?.baseUrl ?? "",
     apiKeyValue: getProviderFormApiKey(provider),
+    apiKeysValue: getProviderFormApiKeys(provider),
+    keyRotationValue: getProviderFormKeyRotation(provider),
   });
 
   useEffect(() => {
     const resolvedApiFormat = provider.config.api?.type ?? DEFAULT_PERSONAL_PROVIDER_API_FORMAT;
     const resolvedBaseUrl = provider.config.api?.baseUrl ?? "";
     const resolvedApiKey = getProviderFormApiKey(provider);
+    const resolvedApiKeys = getProviderFormApiKeys(provider);
+    const resolvedKeyRotation = getProviderFormKeyRotation(provider);
     const resolvedLabel = getProviderFormLabel(provider);
     if (providerIdRef.current !== provider.providerId) {
       providerIdRef.current = provider.providerId;
@@ -304,6 +317,8 @@ export function InlineEditableProviderCard({
     syncField("apiFormat", resolvedApiFormat, setApiFormat);
     syncField("baseUrlValue", resolvedBaseUrl, setBaseUrlValue);
     syncField("apiKeyValue", resolvedApiKey, setApiKeyValue);
+    syncField("apiKeysValue", resolvedApiKeys, setApiKeysValue);
+    syncField("keyRotationValue", resolvedKeyRotation, setKeyRotationValue);
   }, [provider]);
 
   const markDraftDirty = useCallback((field: keyof ProviderDraftValues) => {
@@ -628,6 +643,30 @@ export function InlineEditableProviderCard({
   const handleApiKeyBlur = useCallback(() => {
     void commitPendingDraft("api-key-blur").catch(() => undefined);
   }, [commitPendingDraft]);
+
+  // XCode fork：多 Key 池与轮询策略随连接草稿一起保存；defaultKey 用于
+  // 「设为默认」时同步默认 Key（agent 静态兜底 + 上游拉模型/连通性测试都用它）。
+  const handleApiKeyPoolChange = useCallback(
+    (
+      nextApiKeys: ProviderApiKeyEntry[],
+      nextRotation: ProviderKeyRotation | null,
+      defaultKey?: string,
+    ) => {
+      markDraftDirty("apiKeysValue");
+      markDraftDirty("keyRotationValue");
+      draftRef.current.apiKeysValue = nextApiKeys;
+      draftRef.current.keyRotationValue = nextRotation;
+      setApiKeysValue(nextApiKeys);
+      setKeyRotationValue(nextRotation);
+      if (defaultKey !== undefined) {
+        markDraftDirty("apiKeyValue");
+        draftRef.current.apiKeyValue = defaultKey;
+        setApiKeyValue(defaultKey);
+      }
+      void commitPendingDraft("key-pool-change").catch(() => undefined);
+    },
+    [commitPendingDraft, markDraftDirty],
+  );
 
   const handleTextCommitKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Enter") {
@@ -1042,18 +1081,27 @@ export function InlineEditableProviderCard({
         )}
 
         {isApiKeyProvider && !hideApiKeySection ? (
-          <ProviderApiKeySection
-            apiKeyValue={apiKeyValue}
-            apiKeyVisible={apiKeyVisible}
-            presetApiKeyUrl={presetApiKeyUrl}
-            onOpenPresetApiKey={onOpenPresetApiKey}
-            onApiKeyChange={handleApiKeyValueChange}
-            onApiKeyBlur={handleApiKeyBlur}
-            onApiKeyKeyDown={handleTextCommitKeyDown}
-            onApiKeyCompositionStart={handleTechnicalInputCompositionStart}
-            onApiKeyCompositionEnd={handleTechnicalInputCompositionEnd}
-            onToggleApiKeyVisibility={() => setApiKeyVisible((value) => !value)}
-          />
+          <>
+            <ProviderApiKeySection
+              apiKeyValue={apiKeyValue}
+              apiKeyVisible={apiKeyVisible}
+              presetApiKeyUrl={presetApiKeyUrl}
+              onOpenPresetApiKey={onOpenPresetApiKey}
+              onApiKeyChange={handleApiKeyValueChange}
+              onApiKeyBlur={handleApiKeyBlur}
+              onApiKeyKeyDown={handleTextCommitKeyDown}
+              onApiKeyCompositionStart={handleTechnicalInputCompositionStart}
+              onApiKeyCompositionEnd={handleTechnicalInputCompositionEnd}
+              onToggleApiKeyVisibility={() => setApiKeyVisible((value) => !value)}
+            />
+            <ProviderApiKeyPoolSection
+              providerId={provider.providerId}
+              apiKeys={apiKeysValue}
+              keyRotation={keyRotationValue}
+              defaultKey={apiKeyValue}
+              onChange={handleApiKeyPoolChange}
+            />
+          </>
         ) : null}
 
         {loginSection}

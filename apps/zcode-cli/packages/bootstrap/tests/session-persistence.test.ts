@@ -53,9 +53,6 @@ import {
   createRegistryBackedTestApp as createZCodeApp,
   createTestProviderRegistry,
 } from "./helpers/registry-backed-test-app.js";
-import { readLogEntries } from "./session-persistence-fixture.js";
-
-import { createRecordingLoggerFactory } from "./session-persistence-fixture.js";
 
 describe("session persistence", () => {
   // ZCT-2109847556412547072：deferred 会话首条消息前切模，真实 SQLite 外键拒绝 entry 写入；
@@ -128,6 +125,12 @@ describe("session persistence", () => {
         expect(await store.getSession(sessionId)).toBeFalsy();
 
         await app.submitPrompt("hello");
+        const messages = await store.messages({ sessionID: sessionId });
+        expect(
+          messages
+            .flatMap((message) => message.parts)
+            .filter((part) => part.type === "timeline" && part.timelineType === "model_change"),
+        ).toHaveLength(0);
         expect(await readSelections()).toEqual([
           { providerId: "zai", modelId: "glm-4.7", options: { reasoningLevel: "low" } },
         ]);
@@ -396,6 +399,18 @@ describe("session persistence", () => {
         mediaType: "video/quicktime",
       });
       expect(messagesSpy).not.toHaveBeenCalled();
+      // Share 预检用 stat 与行内记录的字节数比较：必须是附件字节数，而不是 data URL 文本长度。
+      await expect(
+        app.statPromptAttachment?.({
+          ref: originalPath,
+          mime: "video/quicktime",
+          messageId,
+          attachmentIndex: 0,
+        }),
+      ).resolves.toMatchObject({
+        totalBytes: persistedBytes.byteLength,
+        mediaType: "video/quicktime",
+      });
       await expect(
         app.readPromptAttachment({
           ref: originalPath,
@@ -421,6 +436,171 @@ describe("session persistence", () => {
       expect(ensurePath).toHaveBeenCalledWith({
         mediaType: "video/quicktime",
         uri: artifact.ref,
+      });
+    } finally {
+      await app?.close?.();
+      store.close();
+      await rm(tempRoot, { force: true, recursive: true });
+    }
+  });
+
+  it("stats uploaded attachments by their bytes, not the stored data URL length", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-attachment-stat-"));
+    const artifactStore = createNodeToolArtifactStore({
+      imageCacheRootDir: join(tempRoot, "image-cache"),
+      rootDir: join(tempRoot, "artifacts"),
+      videoCacheRootDir: join(tempRoot, "video-cache"),
+    });
+    const store = await createSqliteSessionStore({ dbPath: ":memory:" });
+    const sessionId = createSessionId("attachment-stat");
+    const messageId = createMessageId();
+    // 3/4/5 字节分别对应 base64 无填充、两个 `=`、一个 `=`。
+    const attachments = [3, 4, 5].map((length) => ({
+      bytes: Uint8Array.from({ length }, (_, index) => index + 1),
+      fileName: `shot-${length}.png`,
+    }));
+    let app: Awaited<ReturnType<typeof createZCodeApp>> | undefined;
+
+    try {
+      await store.createSession({
+        id: sessionId,
+        projectID: createProjectId("attachment-stat-project"),
+        slug: "attachment-stat",
+        directory: tempRoot,
+        title: "Attachment stat",
+        version: "test",
+      });
+      app = await createZCodeApp({
+        artifactStore,
+        bootstrapModelConfig: {
+          main: {
+            apiKeyRequired: false,
+            baseURL: "https://api.example.test/anthropic",
+            kind: "anthropic",
+            model: "agent-model",
+            provider: "custom-provider",
+          },
+        },
+        env: {},
+        runtimeConfig: { workingDirectory: tempRoot },
+        sessionId,
+        sessionStore: store,
+        skipUserConfig: true,
+      });
+      await store.saveMessage({
+        id: messageId,
+        sessionID: sessionId,
+        role: "user",
+        time: { created: Date.now() },
+        agent: "zcode-agent",
+        model: { providerID: "custom-provider", modelID: "agent-model" },
+      });
+      for (const attachment of attachments) {
+        const artifact = await app.writePromptAttachment({
+          bytes: attachment.bytes,
+          fileName: attachment.fileName,
+          mime: "image/png",
+        });
+        await store.savePart({
+          id: createPartId(),
+          sessionID: sessionId,
+          messageID: messageId,
+          type: "file",
+          filename: attachment.fileName,
+          mime: "image/png",
+          url: artifact.ref,
+          metadata: { artifactUri: artifact.ref, storageKind: "artifact" },
+        });
+      }
+
+      for (const [attachmentIndex, attachment] of attachments.entries()) {
+        await expect(
+          app.statPromptAttachment?.({
+            ref: "zcode-artifact://unused",
+            mime: "image/png",
+            messageId,
+            attachmentIndex,
+          }),
+        ).resolves.toMatchObject({
+          totalBytes: attachment.bytes.byteLength,
+          mediaType: "image/png",
+        });
+      }
+    } finally {
+      await app?.close?.();
+      store.close();
+      await rm(tempRoot, { force: true, recursive: true });
+    }
+  });
+
+  it("returns an authorized metadata-only local video path without reading the file", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-sent-local-ref-preview-"));
+    const originalPath = join(tempRoot, "oversized.mp4");
+    const store = await createSqliteSessionStore({ dbPath: ":memory:" });
+    const sessionId = createSessionId("sent-local-ref-preview");
+    const messageId = createMessageId();
+    let app: Awaited<ReturnType<typeof createZCodeApp>> | undefined;
+
+    try {
+      await store.createSession({
+        id: sessionId,
+        projectID: createProjectId("sent-local-ref-preview-project"),
+        slug: "sent-local-ref-preview",
+        directory: tempRoot,
+        title: "Sent local ref preview",
+        version: "test",
+      });
+      app = await createZCodeApp({
+        bootstrapModelConfig: {
+          main: {
+            apiKeyRequired: false,
+            baseURL: "https://api.example.test/anthropic",
+            kind: "anthropic",
+            model: "agent-model",
+            provider: "custom-provider",
+          },
+        },
+        env: {},
+        runtimeConfig: { workingDirectory: tempRoot },
+        sessionId,
+        sessionStore: store,
+        skipUserConfig: true,
+      });
+      await store.saveMessage({
+        id: messageId,
+        sessionID: sessionId,
+        role: "user",
+        time: { created: Date.now() },
+        agent: "zcode-agent",
+        model: { providerID: "custom-provider", modelID: "agent-model" },
+      });
+      await store.savePart({
+        id: createPartId(),
+        sessionID: sessionId,
+        messageID: messageId,
+        type: "file",
+        filename: "oversized.mp4",
+        mime: "video/mp4",
+        url: originalPath,
+        metadata: {
+          originalUrl: originalPath,
+          recoverability: "metadata_only",
+          sizeBytes: 100 * 1024 * 1024 + 1,
+          storageKind: "local_ref",
+        },
+      });
+
+      await expect(
+        app.resolvePromptAttachmentPreviewSource({
+          ref: originalPath,
+          mime: "video/mp4",
+          messageId,
+          attachmentIndex: 0,
+        }),
+      ).resolves.toEqual({
+        kind: "local_path",
+        path: originalPath,
+        mediaType: "video/mp4",
       });
     } finally {
       await app?.close?.();
@@ -523,6 +703,47 @@ describe("session persistence", () => {
       await app?.close?.();
       store.close();
       await rm(tempRoot, { force: true, recursive: true });
+    }
+  });
+
+  it("schedules log retention cleanup after app startup completes", async () => {
+    const loggerFactory = createRecordingLoggerFactory();
+    const store = await createSqliteSessionStore({ dbPath: ":memory:" });
+
+    try {
+      const app = await createZCodeApp({
+        env: {},
+        loggerFactory,
+        modelExecutor: {
+          async generateText() {
+            return {
+              finishReason: "stop",
+              text: "unused",
+              usage: {
+                inputTokens: 1,
+                outputTokens: 1,
+                totalTokens: 2,
+              },
+            };
+          },
+        } as never,
+        runtimeConfig: {
+          workingDirectory: process.cwd(),
+        },
+        sessionStore: store,
+        skipUserConfig: true,
+      });
+
+      expect(loggerFactory.scheduleCalls).toBe(1);
+      const completedIndex = loggerFactory.events.indexOf("bootstrap.app.startup.completed");
+      expect(completedIndex).toBeGreaterThanOrEqual(0);
+      // 异步初始化后可能已有其他后台日志；契约是清理晚于启动，而不是占据最后两行。
+      expect(loggerFactory.events.indexOf("scheduleLogRetentionCleanup")).toBeGreaterThan(
+        completedIndex,
+      );
+      await app.close?.();
+    } finally {
+      store.close();
     }
   });
 
@@ -1700,6 +1921,152 @@ describe("session persistence", () => {
     }
   });
 
+  it("persists 10 multi-turn tool cases and keeps logs aligned with the database", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-session-persistence-"));
+    const configPath = join(tempRoot, "config.json");
+    const dbPath = join(tempRoot, "session.sqlite");
+    const logDir = join(tempRoot, "log");
+    const fixturePath = join(tempRoot, "fixture.txt");
+    const prompts = Array.from({ length: 10 }, (_, index) => `case ${index + 1}: read fixture`);
+    const responses = prompts.flatMap((prompt, index) => [
+      {
+        text: `checking ${prompt}`,
+        finishReason: "tool-calls",
+        usage: {
+          inputTokens: 10 + index,
+          outputTokens: 5,
+          totalTokens: 15 + index,
+        },
+        toolCalls: [
+          {
+            id: `case-${index + 1}-read`,
+            name: "Read",
+            input: {
+              file_path: fixturePath,
+              limit: 1,
+            },
+          },
+        ],
+      },
+      {
+        text: `answer ${index + 1}`,
+        finishReason: "stop",
+        usage: {
+          inputTokens: 12 + index,
+          outputTokens: 6,
+          totalTokens: 18 + index,
+        },
+      },
+    ]);
+
+    const modelExecutor = {
+      async generateText() {
+        const next = responses.shift();
+        if (!next) throw new Error("unexpected model call");
+        return next;
+      },
+    };
+
+    const store = await createSqliteSessionStore({ dbPath });
+
+    try {
+      await writeFile(fixturePath, "fixture-line\nsecond-line\n", "utf8");
+      // Bugfix：这个用例断言精确消息数，必须关闭默认 skill 扫描。
+      // 否则真实用户目录里的 SKILL.md 会注入额外上下文消息，让持久化计数依赖本机状态。
+      await writeFile(configPath, JSON.stringify({ skills: { enabled: false } }), "utf8");
+
+      const app = await createZCodeApp({
+        env: {},
+        loggerFactory: createNodeLoggerFactory({ logDir, minLevel: LogLevel.Debug }),
+        modelExecutor: modelExecutor as never,
+        projectConfigPath: configPath,
+        runtimeConfig: {
+          // 这个用例固定 20 次 Main 模型响应与 transcript 计数；后台 Memory Extraction
+          // 是独立请求链，需显式关闭，避免消费 Main fixture。
+          memory: { enabled: false },
+          mode: "plan",
+          // 这个计数用例只覆盖 Read 工具持久化；收窄工具集，避免 TodoWrite reminder 插入合成消息。
+          toolAllowlist: ["Read"],
+          workingDirectory: tempRoot,
+        },
+        sessionId: createSessionId("persistence-10-cases"),
+        sessionStore: store,
+        skipUserConfig: true,
+      });
+
+      for (const prompt of prompts) {
+        const result = await app.submitPrompt(prompt);
+        expect(result.response).toMatch(/^answer \d+$/);
+      }
+
+      expect(responses).toHaveLength(0);
+
+      const counts = store.debugCounts(app.sessionId);
+      const messages = await store.messages({ sessionID: app.sessionId });
+      const parts = messages.flatMap((message) => message.parts);
+      // 公告按隐藏提醒落盘：没有顶层 source，semantics 标为 system_reminder。
+      const announcements = messages.filter(
+        (message) =>
+          message.info.semantics?.kind === "system_reminder" && message.info.source === undefined,
+      );
+      const userMessages = messages.filter(
+        (message) => message.info.role === "user" && !announcements.includes(message),
+      );
+      const assistantMessages = messages.filter((message) => message.info.role === "assistant");
+      const toolParts = parts.filter((part) => part.type === "tool");
+
+      // 公告是 model-only 的 user 消息，各占一条消息和一个 part：首轮输入之前内置 design 插件
+      // SessionStart hook 的上下文，首轮输入附件 environment、model 与 Plan 完整提醒，随后请求前公告 date；
+      // 第 6 轮的 Plan 精简提醒。
+      expect(
+        announcements.map((message) => {
+          const part = message.parts[0];
+          return part?.type === "text" ? part.metadata?.runtimeMessage?.source : undefined;
+        }),
+      ).toEqual(["hook_context", "environment", "model", "runtime_mode", "date", "runtime_mode"]);
+      expect(counts.sessions).toBe(1);
+      expect(counts.messages).toBe(36);
+      expect(counts.parts).toBe(86);
+      expect(userMessages).toHaveLength(10);
+      expect(assistantMessages).toHaveLength(20);
+      expect(toolParts).toHaveLength(10);
+      expect(
+        toolParts.every((part) => part.type === "tool" && part.state.status === "completed"),
+      ).toBe(true);
+      const completedToolOutputs = toolParts.flatMap((part) =>
+        part.type === "tool" && part.state.status === "completed" ? [part.state.output] : [],
+      );
+      // 回归原因：同一未变化范围只在首次 Read 返回正文；后续调用持久化固定的
+      // file_unchanged stub，避免重复把相同文件内容注入模型上下文。
+      expect(completedToolOutputs[0]).toContain("fixture-line");
+      expect(completedToolOutputs.slice(1)).toEqual(
+        Array.from(
+          { length: 9 },
+          () =>
+            "Wasted call — file unchanged since your last Read. Refer to that earlier tool_result instead.",
+        ),
+      );
+
+      const logEntries = await readLogEntries(logDir);
+      const persistedSessionEntries = logEntries.filter(
+        (entry) => entry.event === "session.persisted",
+      );
+      const persistedMessageEntries = logEntries.filter(
+        (entry) => entry.event === "session.message.persisted",
+      );
+      const persistedPartEntries = logEntries.filter(
+        (entry) => entry.event === "session.part.persisted",
+      );
+
+      expect(persistedSessionEntries).toHaveLength(1);
+      expect(uniqueContextValues(persistedMessageEntries, "messageId").size).toBe(counts.messages);
+      expect(uniqueContextValues(persistedPartEntries, "partId").size).toBe(counts.parts);
+    } finally {
+      store.close();
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it("registers submitPrompt live event handlers only for the active turn", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "zcode-submit-live-events-"));
     const dbPath = join(tempRoot, "session.sqlite");
@@ -1984,124 +2351,56 @@ describe("session persistence", () => {
     }
   });
 
-  it("restores project-scoped mode from local settings unless CLI overrides it", async () => {
-    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-project-mode-local-setting-"));
-    const otherRoot = await mkdtemp(join(tmpdir(), "zcode-project-mode-other-"));
-    const store = await createSqliteSessionStore({ dbPath: join(tempRoot, "session.sqlite") });
-
-    try {
-      const firstApp = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+  it.each(["same-project", "other-project", "cli-override"] as const)(
+    "restores project-scoped mode from local settings: %s",
+    async (scenario) => {
+      const tempRoot = await mkdtemp(join(tmpdir(), "zcode-project-mode-local-setting-"));
+      const otherRoot = await mkdtemp(join(tmpdir(), "zcode-project-mode-other-"));
+      const store = await createSqliteSessionStore({ dbPath: join(tempRoot, "session.sqlite") });
+      const options = {
+        // 不读操作者配置；每个场景只创建写入方和读取方，避免在一个预算内累积多个活跃 App。
         skipUserConfig: true,
         env: {},
-        eventStore: createInMemorySessionEventStore(),
         modelExecutor: {
           async generateText() {
             return {
-              finishReason: "stop",
+              finishReason: "stop" as const,
               text: "unused",
-              usage: {
-                inputTokens: 1,
-                outputTokens: 1,
-                totalTokens: 2,
-              },
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
             };
           },
-        } as never,
-        runtimeConfig: {
-          workingDirectory: tempRoot,
         },
-        sessionId: createSessionId("project-mode-first"),
         sessionStore: store,
-      });
+      };
+      try {
+        const firstApp = await createZCodeApp({
+          ...options,
+          eventStore: createInMemorySessionEventStore(),
+          runtimeConfig: { workingDirectory: tempRoot },
+          sessionId: createSessionId("project-mode-first"),
+        });
+        await firstApp.setMode("yolo");
+        await firstApp.close?.();
 
-      await firstApp.setMode("yolo");
-
-      const restoredApp = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
-        skipUserConfig: true,
-        env: {},
-        eventStore: createInMemorySessionEventStore(),
-        modelExecutor: {
-          async generateText() {
-            return {
-              finishReason: "stop",
-              text: "unused",
-              usage: {
-                inputTokens: 1,
-                outputTokens: 1,
-                totalTokens: 2,
-              },
-            };
+        const restoredApp = await createZCodeApp({
+          ...options,
+          eventStore: createInMemorySessionEventStore(),
+          runtimeConfig: {
+            workingDirectory: scenario === "other-project" ? otherRoot : tempRoot,
+            ...(scenario === "cli-override" ? { mode: "plan" as const } : {}),
           },
-        } as never,
-        runtimeConfig: {
-          workingDirectory: tempRoot,
-        },
-        sessionId: createSessionId("project-mode-restored"),
-        sessionStore: store,
-      });
-      expect(restoredApp.getMode()).toBe("yolo");
-
-      const otherProjectApp = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
-        skipUserConfig: true,
-        env: {},
-        eventStore: createInMemorySessionEventStore(),
-        modelExecutor: {
-          async generateText() {
-            return {
-              finishReason: "stop",
-              text: "unused",
-              usage: {
-                inputTokens: 1,
-                outputTokens: 1,
-                totalTokens: 2,
-              },
-            };
-          },
-        } as never,
-        runtimeConfig: {
-          workingDirectory: otherRoot,
-        },
-        sessionId: createSessionId("project-mode-other"),
-        sessionStore: store,
-      });
-      expect(otherProjectApp.getMode()).toBe("build");
-
-      const cliOverrideApp = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
-        skipUserConfig: true,
-        env: {},
-        eventStore: createInMemorySessionEventStore(),
-        modelExecutor: {
-          async generateText() {
-            return {
-              finishReason: "stop",
-              text: "unused",
-              usage: {
-                inputTokens: 1,
-                outputTokens: 1,
-                totalTokens: 2,
-              },
-            };
-          },
-        } as never,
-        runtimeConfig: {
-          mode: "plan",
-          workingDirectory: tempRoot,
-        },
-        sessionId: createSessionId("project-mode-cli-override"),
-        sessionStore: store,
-      });
-      expect(cliOverrideApp.getMode()).toBe("build");
-      expect(cliOverrideApp.runtime.getPlanEnabled()).toBe(true);
-    } finally {
-      store.close();
-      await rm(tempRoot, { recursive: true, force: true });
-      await rm(otherRoot, { recursive: true, force: true });
-    }
-  });
+          sessionId: createSessionId(`project-mode-${scenario}`),
+        });
+        expect(restoredApp.getMode()).toBe(scenario === "same-project" ? "yolo" : "build");
+        expect(restoredApp.runtime.getPlanEnabled()).toBe(scenario === "cli-override");
+        await restoredApp.close?.();
+      } finally {
+        store.close();
+        await rm(tempRoot, { recursive: true, force: true });
+        await rm(otherRoot, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("keeps a headless invocation mode when resuming a session with persisted checkpoints", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "zcode-headless-resume-mode-"));
@@ -2171,6 +2470,235 @@ describe("session persistence", () => {
       expect(resumedApp.getMode()).toBe("yolo");
       expect(await readFile(secondFile, "utf8")).toBe("world");
       await resumedApp.close?.();
+    } finally {
+      store.close();
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("hydrates persisted history when resuming a session in a fresh app", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-resume-history-"));
+    const dbPath = join(tempRoot, "session.sqlite");
+    const store = await createSqliteSessionStore({ dbPath });
+    const sessionId = createSessionId("resume-history");
+    let capturedMessages: Array<{ role: string; content: string }> = [];
+
+    try {
+      const firstApp = await createZCodeApp({
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
+        env: {},
+        modelExecutor: {
+          async generateText() {
+            return {
+              text: "first answer",
+              finishReason: "stop",
+              usage: {
+                inputTokens: 1,
+                outputTokens: 2,
+                totalTokens: 3,
+              },
+            };
+          },
+        } as never,
+        runtimeConfig: {
+          workingDirectory: tempRoot,
+        },
+        sessionId,
+        sessionStore: store,
+      });
+
+      await firstApp.submitPrompt("first prompt");
+
+      const secondApp = await createZCodeApp({
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
+        env: {},
+        modelExecutor: {
+          async generateText(request: { messages: Array<{ role: string; content: string }> }) {
+            capturedMessages = request.messages;
+            return {
+              text: "second answer",
+              finishReason: "stop",
+              usage: {
+                inputTokens: 2,
+                outputTokens: 3,
+                totalTokens: 5,
+              },
+            };
+          },
+        } as never,
+        resume: true,
+        runtimeConfig: {
+          workingDirectory: join(tempRoot, "different-cwd"),
+        },
+        sessionId,
+        sessionStore: store,
+      });
+
+      const result = await secondApp.submitPrompt("second prompt");
+      const storedMessages = await store.messages({ sessionID: sessionId });
+
+      expect(result.response).toBe("second answer");
+      // 首轮的公告与 agent 列表增量都是持久化的模型可见提醒；恢复后沿用、不重复写入，
+      // 也不展示为用户正文。内置插件的 SessionStart 上下文写在首个 prompt 之前；
+      // 恢复时 hook 输出不变，不再写入第二份。
+      expect(
+        storedMessages.map((message) => {
+          const part = message.parts[0];
+          const source = part?.type === "text" ? part.metadata?.runtimeMessage?.source : undefined;
+          return source ?? message.info.role;
+        }),
+      ).toEqual([
+        "hook_context",
+        "user",
+        "environment",
+        "model",
+        "agent_listing_delta",
+        "skills_listing",
+        "date",
+        "assistant",
+        "user",
+        "assistant",
+      ]);
+      expect(storedMessages[4]?.info.semantics).toMatchObject({
+        source: "agent_listing_delta",
+        transcriptVisibility: "hidden",
+        providerVisibility: "visible",
+      });
+      expect(capturedMessages.map((message) => message.role)).toEqual([
+        "system",
+        "system",
+        "system",
+        "user",
+        "user",
+        "user",
+        "user",
+        "user",
+        "user",
+        "user",
+        "assistant",
+        "user",
+      ]);
+      expect(capturedMessages.map((message) => message.content)).toEqual([
+        expect.stringContaining("You are ZCode"),
+        expect.stringContaining("# Harness"),
+        // 环境、模型与日期是历史中的动态公告，按宣告顺序排在首个 prompt 之前。
+        expect.stringContaining("# Context management"),
+        expect.stringContaining("SessionStart hook additional context: "),
+        expect.stringContaining("# Environment"),
+        expect.stringContaining("You are powered by the model named"),
+        expect.stringContaining("Available agent types for the Agent tool:"),
+        expect.stringContaining("The following skills are available"),
+        expect.stringContaining("Today's date is"),
+        "first prompt",
+        "first answer",
+        "second prompt",
+      ]);
+      expect(capturedMessages[2]?.content).not.toContain("# Environment");
+    } finally {
+      store.close();
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("can explicitly hydrate a resumed app before the next prompt", async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), "zcode-explicit-resume-"));
+    const dbPath = join(tempRoot, "session.sqlite");
+    const store = await createSqliteSessionStore({ dbPath });
+    const sessionId = createSessionId("explicit-resume");
+    const liveEventTypes: string[] = [];
+    let capturedMessages: Array<{ role: string; content: string }> = [];
+
+    try {
+      const firstApp = await createZCodeApp({
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
+        env: {},
+        modelExecutor: {
+          async generateText() {
+            return {
+              text: "first answer",
+              finishReason: "stop",
+              usage: {
+                inputTokens: 1,
+                outputTokens: 2,
+                totalTokens: 3,
+              },
+            };
+          },
+        } as never,
+        runtimeConfig: {
+          workingDirectory: tempRoot,
+        },
+        sessionId,
+        sessionStore: store,
+      });
+
+      await firstApp.submitPrompt("first prompt");
+
+      const secondApp = await createZCodeApp({
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
+        skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
+        env: {},
+        modelExecutor: {
+          async generateText(request: { messages: Array<{ role: string; content: string }> }) {
+            capturedMessages = request.messages;
+            return {
+              text: "second answer",
+              finishReason: "stop",
+              usage: {
+                inputTokens: 2,
+                outputTokens: 3,
+                totalTokens: 5,
+              },
+            };
+          },
+        } as never,
+        resume: true,
+        runtimeConfig: {
+          workingDirectory: join(tempRoot, "different-cwd"),
+        },
+        sessionId,
+        sessionStore: store,
+      });
+
+      const resume = await secondApp.resume({
+        onEvent: (event) => {
+          liveEventTypes.push(event.type);
+        },
+      });
+      const result = await secondApp.submitPrompt("second prompt");
+
+      // 除两条对话正文外，还恢复首轮持久化的 SessionStart 上下文与 environment、model、
+      // agent 列表、skills、date 公告。
+      expect(resume.messageCount).toBe(8);
+      expect(resume.appliedMessageCount).toBe(8);
+      expect(result.response).toBe("second answer");
+      expect(capturedMessages.map((message) => message.content)).toEqual([
+        expect.stringContaining("You are ZCode"),
+        expect.stringContaining("# Harness"),
+        expect.stringContaining("# Context management"),
+        expect.stringContaining("SessionStart hook additional context: "),
+        expect.stringContaining("# Environment"),
+        expect.stringContaining("You are powered by the model named"),
+        expect.stringContaining("Available agent types for the Agent tool:"),
+        expect.stringContaining("The following skills are available"),
+        expect.stringContaining("Today's date is"),
+        "first prompt",
+        "first answer",
+        "second prompt",
+      ]);
+      expect(capturedMessages[2]?.content).not.toContain("# Environment");
+      // 冷恢复会先补齐持久标题事件，再发布 SessionResumed。
+      expect(liveEventTypes).toEqual([
+        SessionEventType.SessionTitleUpdated,
+        SessionEventType.SessionResumed,
+      ]);
     } finally {
       store.close();
       await rm(tempRoot, { recursive: true, force: true });
@@ -2247,8 +2775,9 @@ describe("session persistence", () => {
       await chmod(newBashPath, 0o755);
 
       const firstApp = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
         skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
         env: {
           PATH: oldShellDir,
           SHELL: join(oldShellDir, "fish"),
@@ -2285,8 +2814,9 @@ describe("session persistence", () => {
         source: "user-config",
       };
       const secondApp = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
         skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
         env: {
           PATH: oldShellDir,
           SHELL: join(oldShellDir, "fish"),
@@ -2336,8 +2866,9 @@ describe("session persistence", () => {
 
     try {
       const firstApp = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
         skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
         env: {},
         modelExecutor: {
           async generateText() {
@@ -2362,8 +2893,9 @@ describe("session persistence", () => {
       await firstApp.submitPrompt("first prompt");
 
       const resumedApp = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
         skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
         env: {},
         modelExecutor: {
           async generateText() {
@@ -2435,8 +2967,9 @@ describe("session persistence", () => {
 
     try {
       const firstApp = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
         skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
         env: {},
         modelExecutor: {
           async generateText() {
@@ -2462,8 +2995,9 @@ describe("session persistence", () => {
       await firstApp.submitPrompt("first prompt");
 
       const secondApp = await createZCodeApp({
-        // 持久化测试不读取操作者配置，避免真实插件和 MCP 混入会话生命周期。
+        // skipUserConfig 不隔离安装目录；显式隔离插件，避免本机 MCP 混入恢复测试。
         skipUserConfig: true,
+        pluginStorageRoot: join(tempRoot, "plugins"),
         env: {},
         modelExecutor: {
           async generateText(request: { messages: Array<{ role: string; content: string }> }) {
@@ -2517,6 +3051,11 @@ describe("session persistence", () => {
   });
 });
 
+interface LogEntry {
+  event?: string;
+  context?: Record<string, unknown>;
+}
+
 interface AiSdkWarningGlobal {
   AI_SDK_LOG_WARNINGS?: false | ((options: Record<string, unknown>) => void);
 }
@@ -2558,6 +3097,26 @@ function readStorageStartupStates(output: string) {
     });
 }
 
+async function readLogEntries(logDir: string): Promise<LogEntry[]> {
+  const files = await readdir(logDir);
+  const entries: LogEntry[] = [];
+
+  for (const file of files) {
+    const content = await readFile(join(logDir, file), "utf8");
+    for (const line of content.trim().split("\n")) {
+      if (line) entries.push(JSON.parse(line) as LogEntry);
+    }
+  }
+
+  return entries;
+}
+
+function uniqueContextValues(entries: LogEntry[], key: string): Set<unknown> {
+  return new Set(
+    entries.map((entry) => entry.context?.[key]).filter((value) => value !== undefined),
+  );
+}
+
 function deferred(): { promise: Promise<void>; resolve(): void } {
   let resolveDeferred: () => void = () => {};
   const promise = new Promise<void>((resolve) => {
@@ -2588,6 +3147,54 @@ function testProjectIdFromDirectory(directory: string) {
       .replace(/^-+|-+$/g, "")
       .slice(0, 80) || "default",
   );
+}
+
+function createRecordingLoggerFactory(): LoggerFactory & {
+  events: string[];
+  scheduleCalls: number;
+  scheduleLogRetentionCleanup(options?: { logger?: Logger }): void;
+} {
+  const events: string[] = [];
+  let scheduleCalls = 0;
+
+  const loggerFor = (context: LogContext = {}): Logger => ({
+    child(childContext) {
+      return loggerFor({ ...context, ...childContext });
+    },
+    debug(_message, logContext) {
+      recordEvent(events, context, logContext);
+    },
+    error(_message, _error, logContext) {
+      recordEvent(events, context, logContext);
+    },
+    info(_message, logContext) {
+      recordEvent(events, context, logContext);
+    },
+    warn(_message, logContext) {
+      recordEvent(events, context, logContext);
+    },
+  });
+
+  return {
+    createLogger: () => loggerFor(),
+    events,
+    get scheduleCalls() {
+      return scheduleCalls;
+    },
+    scheduleLogRetentionCleanup() {
+      scheduleCalls += 1;
+      events.push("scheduleLogRetentionCleanup");
+    },
+    setLevel: () => {},
+    withContext: (context) => loggerFor(context),
+  };
+}
+
+function recordEvent(events: string[], baseContext: LogContext, context?: LogContext): void {
+  const event = context?.event ?? baseContext.event;
+  if (typeof event === "string") {
+    events.push(event);
+  }
 }
 
 function createMemoryWritable(): NodeJS.WritableStream & { output(): string } {

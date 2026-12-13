@@ -24,11 +24,13 @@ export interface SessionLease {
 
 export interface SessionDataLayerOptions {
   transport: ConversationTransport;
-  /** 引用归零后延迟退订窗口（ms），默认 30s。 */
+  /** 引用归零后延迟退订窗口（ms），默认 120s。 */
   keepWarmMs?: number;
 }
 
-export const SESSION_DATA_LAYER_KEEP_WARM_MS = 30_000;
+// 30s 会让频繁切换会话（点开看眼再回来）总是冷打开：窗口只剩 60 行、滚动位置丢失、
+// 已补拉的历史被丢弃。两分钟覆盖"短暂离开再回来"，又不会长期驻留多个大窗口。
+export const SESSION_DATA_LAYER_KEEP_WARM_MS = 120_000;
 export const E2E_SESSION_DATA_LAYER_KEEP_WARM_MS = 1_000;
 
 export function resolveSessionDataLayerKeepWarmMs(

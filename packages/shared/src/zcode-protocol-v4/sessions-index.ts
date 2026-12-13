@@ -40,6 +40,8 @@ export const sessionSummarySchema = z.object({
   sessionEnded: z.boolean(),
   // 列表小圆点用（此处保留布尔，避免为侧栏订阅整个 backgroundWorks）。
   hasBackgroundWork: z.boolean(),
+  // 独立 compact 不改变 phase；关闭保护需读取当前活跃工作，旧帧缺失按 false 处理。
+  hasCompactWork: z.boolean().optional(),
   // 侧栏工作流运行行：有界的 run 摘要，
   // 只装画迷你轨道要的字段；会话没有任何 run 时缺席。optional 兼容旧 frame / 旧 CLI。
   workflowActivity: sessionWorkflowActivitySchema.optional(),
@@ -48,6 +50,10 @@ export const sessionSummarySchema = z.object({
   // optional 兼容旧 sessions-index frame / stored summary。
   pendingInteractionSummary: pendingInteractionSummarySchema.optional(),
   goalStatus: goalStateSchema.shape.status.optional(),
+  // 启动当前执行的输入的 clientId（= activeWorks 中 primaryTurn 的 clientId），执行结束后缺席。
+  // CLI 只透传原值；Host 手机推送据此跳过 ZBot 派发的执行（mobile-event-push.md §3.3）。
+  // optional 兼容旧 frame / 旧 CLI，缺失按非 ZBot 处理。
+  activeInputClientId: z.string().min(1).optional(),
   // 未读推导：客户端本地记 lastSeenActivityAt 比较（不用 seq，epoch 会重置）。
   lastActivityAt: timestampSchema,
   // ≤120 字符。

@@ -87,6 +87,20 @@ export function normalizeModelSelection(
   const values = model.config.optionSpecs.reasoningLevel.values;
   const reasoningLevel = selection.options?.reasoningLevel;
   if (reasoningLevel !== undefined && values.includes(reasoningLevel)) return selection;
+  // 默认档位从旧的开关两档升级为 disabled/low/medium/high 后，历史 session 里的
+  // `enabled`（等价 high）仍要能继续开局；其它未知值继续让用户重新选。
+  const normalizedLevel = reasoningLevel?.trim().toLowerCase();
+  if (
+    normalizedLevel !== undefined &&
+    (normalizedLevel === "enabled" || normalizedLevel === "on" || normalizedLevel === "true") &&
+    values.includes("high")
+  ) {
+    return {
+      providerId: selection.providerId,
+      modelId: selection.modelId,
+      options: { ...selection.options, reasoningLevel: "high" },
+    };
+  }
   return {
     providerId: selection.providerId,
     modelId: selection.modelId,

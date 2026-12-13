@@ -1,5 +1,7 @@
 import type {
   AppUsageRequest,
+  CodingPlanCreditsRequest,
+  CodingPlanCreditsSnapshot,
   AppUsageSnapshot,
   CodingPlanUsageRequest,
   CodingPlanUsageSnapshot,
@@ -21,6 +23,7 @@ import { ServiceChannels } from "@zcode/shared";
 import { createServiceDescriptor } from "../descriptors.js";
 
 export interface IUsageStatsService {
+  getCodingPlanCredits(request: CodingPlanCreditsRequest): Promise<CodingPlanCreditsSnapshot>;
   getAppUsageSnapshot(request: AppUsageRequest): Promise<AppUsageSnapshot>;
   /** 「使用详情」逐请求查询（model_usage 行视图，过滤 + 分页）。 */
   getRequestDetails(

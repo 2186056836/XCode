@@ -70,7 +70,8 @@ for (const [key, value] of Object.entries(cuaDevEnv)) {
   process.env[key] = value;
   console.log(`[dev] computer use runtime root: ${value}`);
 }
-const pnpmCommand = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+// Windows 上 shell:true 由 cmd.exe 按 PATHEXT 解析裸 pnpm；只装 pnpm.exe 的机器也能找到。
+const pnpmCommand = "pnpm";
 
 function run(command, args) {
   return new Promise((resolveRun, rejectRun) => {

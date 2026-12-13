@@ -17,6 +17,7 @@ import type { AccountFamilyBinding } from "./proxyPoolFamilyBinding.js";
 import {
   resolveAccountFamilyProviderId,
   supportsAccountBinding,
+  supportsApiKeyPoolBinding,
   supportsProviderBinding,
   type ProxyProviderAccountView,
   type ProxyProviderBindingView,
@@ -51,6 +52,23 @@ export interface ProxyPoolViews {
 export function createProxyPoolViews(dependencies: ProxyPoolViewDeps): ProxyPoolViews {
   const log = dependencies.logger;
 
+  const repairFamilies = async (
+    providers: readonly ProviderSettingsProviderView[],
+    pools: ProxyPoolEntry[],
+  ): Promise<boolean> => {
+    const families = new Set(
+      providers.flatMap((provider) => {
+        const access = provider.effectiveConfig.access;
+        const accountType = access?.type === "zhipu-account" ? access.accountType : undefined;
+        const family =
+          typeof accountType === "string" ? resolveAccountFamilyProviderId(accountType) : null;
+        return family ? [family] : [];
+      }),
+    );
+    for (const family of families) await dependencies.accountFamily.refreshBinding(family, pools);
+    return families.size > 0;
+  };
+
   /** 组装单个供应商的 UI 视图；绑定表始终以当前池列表为准刷新。 */
   const buildProviderView = async (
     provider: ProviderSettingsProviderView,
@@ -58,7 +76,11 @@ export function createProxyPoolViews(dependencies: ProxyPoolViewDeps): ProxyPool
   ): Promise<ProxyProviderBindingView> => {
     const effective = provider.effectiveConfig;
     const requestProfile = effective.requestProfile ?? undefined;
-    const supportsConnections = supportsAccountBinding(requestProfile);
+    // 有「账号」的供应商（qoder / codebuddy）与开了 Key 池的供应商都有连接级绑定入口；
+    // 账号轮询设置只属于前者——Key 池的策略随它自己的 overlay 走，不读独立轮询设置文件。
+    const accountConnections = supportsAccountBinding(requestProfile, provider.providerId);
+    const supportsConnections =
+      accountConnections || supportsApiKeyPoolBinding(effective.access);
     const providerBindingSupported = supportsProviderBinding(
       provider.providerId,
       effective.group,
@@ -87,7 +109,7 @@ export function createProxyPoolViews(dependencies: ProxyPoolViewDeps): ProxyPool
       : [];
     // 单账号没有轮询意义；读取失败按「未配置」处理，不阻断整个视图。
     const accountRotation =
-      supportsConnections && accounts.length >= 2 && dependencies.accountRotationSettings
+      accountConnections && accounts.length >= 2 && dependencies.accountRotationSettings
         ? await dependencies.accountRotationSettings.get(provider.providerId).catch(() => undefined)
         : undefined;
     return {
@@ -118,7 +140,12 @@ export function createProxyPoolViews(dependencies: ProxyPoolViewDeps): ProxyPool
 
   return {
     async buildProviderViews(pools) {
-      const view = await dependencies.getProviderSettingsView();
+      let view = await dependencies.getProviderSettingsView();
+      // 池页与真实成员入口也要补齐整族，不能只有 family 伪 id 页面才修复部分保存。
+      // 修复后重新读快照，否则下面的单成员 read-repair 会把旧值覆盖回去。
+      if (await repairFamilies(view.providers, pools)) {
+        view = await dependencies.getProviderSettingsView();
+      }
       const result: ProxyProviderBindingView[] = [];
       for (const provider of view.providers) {
         result.push(await buildProviderView(provider, pools));
@@ -132,8 +159,12 @@ export function createProxyPoolViews(dependencies: ProxyPoolViewDeps): ProxyPool
       if (family) {
         return dependencies.accountFamily.buildView(family, pools);
       }
-      const view = await dependencies.getProviderSettingsView();
-      const provider = view.providers.find((item) => item.providerId === providerId);
+      let view = await dependencies.getProviderSettingsView();
+      let provider = view.providers.find((item) => item.providerId === providerId);
+      if (provider && (await repairFamilies([provider], pools))) {
+        view = await dependencies.getProviderSettingsView();
+        provider = view.providers.find((item) => item.providerId === providerId);
+      }
       return provider ? buildProviderView(provider, pools) : null;
     },
   };

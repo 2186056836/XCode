@@ -1,4 +1,5 @@
 // 统一 runner 与旧手工入口均使用隔离 HOME；不能因 runId 前缀不同拒绝安全夹具。
+import { isE2EHomeDirName } from "#e2e/helpers/e2e-runtime-paths";
 import { selectNativeProjectDirectories } from "#e2e/helpers/project-sidebar";
 import { basename, join } from "node:path";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
@@ -30,22 +31,22 @@ describe("虚拟项目多目录冷恢复", () => {
     const home = process.env.ZCODE_E2E_HOME_DIR!;
     if (
       !home ||
-      ![".e2e-home-", "zcode-virtual-project-e2e-"].some((prefix) =>
-        basename(home).startsWith(prefix),
-      )
+      // 修复原因：Windows CI 单 WDIO job 使用默认 `.e2e-home`（无 runId 后缀），旧前缀
+      // `.e2e-home-` 把隔离 HOME 误判为日常目录；改用 isE2EHomeDirName，只接受 `.e2e-home` 与 `.e2e-home-*` 两种布局。
+      !(isE2EHomeDirName(basename(home)) || basename(home).startsWith("zcode-virtual-project-e2e-"))
     )
       throw new Error("隔离 HOME required");
     const roots = ["A", "B", "C"].map((name) => join(home, `E2E_VP16_${name}`));
     for (const [i, root] of roots.entries()) {
       const name = ["A", "B", "C"][i];
       await mkdir(join(root, ".agents", "skills", "probe"), { recursive: true });
-      await mkdir(join(root, ".zcode", "agents"), { recursive: true });
+      await mkdir(join(root, ".xcode", "agents"), { recursive: true });
       await writeFile(
         join(root, ".agents", "skills", "probe", "SKILL.md"),
         `---\nname: probe\ndescription: E2E_VP16_SKILL_${name}\n---\nFixture skill.\n`,
       );
       await writeFile(
-        join(root, ".zcode", "agents", "review.md"),
+        join(root, ".xcode", "agents", "review.md"),
         `---\nname: review\ndescription: E2E_VP16_SUBAGENT_${name}\n---\nFixture agent.\n`,
       );
       await writeFile(

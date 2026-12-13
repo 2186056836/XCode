@@ -59,6 +59,8 @@ export interface PersonalProviderConfigSeed {
   readonly label: string;
   readonly models: readonly PersonalModelConfigSeed[];
   readonly visibility?: "visible" | "hidden";
+  /** 模拟用户从 Built-in 模板创建的 Provider；模型成员与默认访问方式由模板提供。 */
+  readonly templateId?: string;
 }
 
 /**
@@ -70,7 +72,7 @@ export async function seedPersonalProviderConfig(
   file: string,
   provider: PersonalProviderConfigSeed,
 ) {
-  // 固定 account:* Provider 的 Access 由 XCode Built-in Config 所有；测试只需把
+  // 固定 account:* Provider 的 Access 由 ZCode Built-in Config 所有；测试只需把
   // endpoint/model 事实切到 replay，不得在 Personal Config 再写 ApiKey Access，
   // 否则正式 schema 会拒绝“个人层覆盖计划 Access”的非法组合。
   const access = provider.id.startsWith("account:")
@@ -98,6 +100,7 @@ export async function seedPersonalProviderConfig(
       ...current,
       providers: current.providers.setRule({
         providerId: provider.id,
+        ...(provider.templateId ? { templateId: provider.templateId } : {}),
         providerName: provider.label,
         config: providerConfig,
       }),
@@ -161,5 +164,9 @@ function maxOutputTokensMap(apiFormat: ProviderApiType): string {
       return '{"max_completion_tokens":maxOutputTokens}';
     case "openai-responses":
       return '{"max_output_tokens":maxOutputTokens}';
+    case "google-interactions":
+      return '{"generation_config":{"max_output_tokens":maxOutputTokens}}';
+    case "google-generative-ai":
+      return '{"generationConfig":{"maxOutputTokens":maxOutputTokens}}';
   }
 }

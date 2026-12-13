@@ -143,10 +143,12 @@ export interface MessageProjectionAnchor {
   productTurnId?: string;
   orderedMessageIds?: MessageId[];
   boundaryMessageId?: MessageId;
+  /** Assistant: state at completed boundary. Goal user command: state before setting the goal. */
   goalBoundary?: StableForkGoalBoundaryMetadata;
 }
 
 export interface SessionInfo {
+  ownerProjectPath?: string;
   id: SessionId;
   projectID: ProjectId;
   workspaceID?: WorkspaceId;
@@ -178,6 +180,7 @@ export interface SessionInfo {
 }
 
 export interface CreateSessionInput {
+  ownerProjectPath?: string;
   id: SessionId;
   projectID: ProjectId;
   workspaceID?: WorkspaceId;
@@ -497,6 +500,8 @@ export type FilePartSource =
 export interface AttachmentStorageMetadata {
   sizeBytes?: number;
   sha256?: string;
+  /** PDF 的页数，解析附件时由 pdfinfo 取得；缺失表示未知，请求前不按页数省略。 */
+  pageCount?: number;
   image?: {
     maxDimension?: number;
     originalWidth?: number;
@@ -904,6 +909,7 @@ export const SESSION_ENTRY_MODEL_SELECTION = "runtime/model_selection" as const;
 export const SESSION_ENTRY_EXECUTION_STATE = "runtime/execution_state" as const;
 export const SESSION_ENTRY_USER_INPUT_AUTO_RESOLUTION =
   "runtime/user_input_auto_resolution" as const;
+export const SESSION_ENTRY_FILE_CHANGE_SUMMARY = "runtime/file_change_summary" as const;
 export const SESSION_ENTRY_WORKSPACE_CHECKPOINT = "runtime/workspace_checkpoint" as const;
 export const SESSION_ENTRY_WORKSPACE_FILE_REWIND = "runtime/workspace_file_rewind" as const;
 /** 动态工作流工具面已在本会话激活（docs/dynamic-workflow/launch.md「On demand: activation」）。 */
@@ -920,6 +926,7 @@ export const SESSION_ENTRY_TYPES = [
   SESSION_ENTRY_EXECUTION_STATE,
   SESSION_ENTRY_USER_INPUT_AUTO_RESOLUTION,
   SESSION_ENTRY_WORKSPACE_CHECKPOINT,
+  SESSION_ENTRY_FILE_CHANGE_SUMMARY,
   SESSION_ENTRY_WORKSPACE_FILE_REWIND,
   SESSION_ENTRY_DYNAMIC_WORKFLOW_ACTIVATION,
   SESSION_ENTRY_SESSION_FEATURES,
@@ -965,6 +972,7 @@ export interface SessionInputRecord {
   kind: string;
   delivery: SessionInputDelivery;
   payload: { text: string; [key: string]: unknown };
+  /** session 内从 0 开始单调分配；取消、晋升和同 ID 重入不重置。 */
   admittedSequence: number;
   promotedSequence?: number;
   promotedMessageID?: MessageId;
@@ -1151,6 +1159,8 @@ export interface ModelUsageDetailsRow {
   /** 本次请求命中的账号（多账号供应商区分具体账号）。 */
   accountId?: string;
   accountDisplayName?: string;
+  /** 传输层确认的实际出口；缺失表示未记录，不能推断为跟随全局。 */
+  proxyRoute?: "pool" | "direct" | "inherit";
   /** 本次请求的出口代理池。 */
   proxyPoolId?: string;
   proxyDisplayName?: string;
@@ -1277,6 +1287,7 @@ export interface SessionDeletionReference {
   referrers: Array<{ sessionId: SessionId; title: string }>;
 }
 export interface SessionDeletionSnapshot {
+  ownerProjectPath?: string;
   workspacePath?: string;
   workspaceIdentity?: string;
   revision: string;
@@ -1289,14 +1300,31 @@ export interface SessionDeletionSnapshot {
   deleting: boolean;
   completed: boolean;
 }
+/**
+ * scanArtifactReferences=false：调用方已确认 owned tree 没有 artifact 文件，跳过引用扫描
+ * （删除凭据仍有保留附件时照样扫描）。缺省为 true。预检、执行与写锁内复检必须传同一判定。
+ */
+export interface SessionDeletionInspectOptions {
+  /** Project path proven at deletion admission; persisted in the purge receipt. */
+  verifiedProjectPath?: string;
+  scanArtifactReferences?: boolean;
+}
 
 export interface SessionStorePort {
-  inspectSessionDeletion?(sessionID: SessionId): Promise<SessionDeletionSnapshot>;
+  inspectSessionDeletion?(
+    sessionID: SessionId,
+    options?: SessionDeletionInspectOptions,
+  ): Promise<SessionDeletionSnapshot>;
+  /** 一批根共用一次扫描；结果按入参顺序，与逐个 inspectSessionDeletion 一致。 */
+  inspectSessionDeletions?(
+    targets: ReadonlyArray<{ sessionId: SessionId } & SessionDeletionInspectOptions>,
+  ): Promise<SessionDeletionSnapshot[]>;
   beginSessionDeletion?(
     sessionID: SessionId,
     revision: string,
     operationId: string,
     retained: Array<{ sessionId: SessionId; artifactId: string }>,
+    options?: SessionDeletionInspectOptions,
   ): Promise<void>;
   completeSessionDeletion?(sessionID: SessionId): Promise<void>;
   registerSessionRuntime?(sessionID: SessionId): Promise<void>;
@@ -1352,7 +1380,15 @@ export interface SessionStorePort {
     sessionID: SessionId;
     messageID: MessageId;
   }): Promise<MessageWithParts | null>;
-  messages(input: { sessionID: SessionId }): Promise<MessageWithParts[]>;
+  /**
+   * index 仅供索引快照派生：可清空 reasoning.text 和 tool 的 raw/output/error 正文。
+   * 数量、顺序、info、input、metadata 及其它字段保持完整，供待办、用量和状态计算。
+   * 缺省/full 保留全部内容；index 结果不能写回持久层或用于恢复模型上下文。
+   */
+  messages(input: {
+    sessionID: SessionId;
+    contentProfile?: "full" | "index";
+  }): Promise<MessageWithParts[]>;
   saveSessionEntry?(input: SessionEntryInfo): Promise<void>;
   sessionEntries?(input: {
     sessionID: SessionId;
@@ -1484,5 +1520,11 @@ export interface SessionStorePort {
     revert: SessionRevert;
     summary?: { additions: number; deletions: number; files: number; diffs?: FileDiff[] };
   }): Promise<void>;
+  /** Branch cut and historical Goal state must commit together; no schema change. */
+  commitConversationRewind?(input: {
+    sessionID: SessionId;
+    revert: SessionRevert;
+    restoreGoal: SessionGoal | null;
+  }): Promise<SessionGoal | null>;
   clearRevert(sessionID: SessionId): Promise<void>;
 }

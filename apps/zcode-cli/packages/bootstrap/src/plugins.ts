@@ -70,6 +70,7 @@ import {
 } from "./app/official-plugin-definitions.js";
 import { getCliStorageRoot, getPluginStorageRoot } from "./app/paths.js";
 import { type PluginStorageLock, withPluginStorageLock } from "./lib/plugin-storage-lock.js";
+import { resolveWorkspacePluginDiscovery } from "./workspace-plugin-trust/index.js";
 import {
   removeStoredPluginSecrets,
   resolvePluginSecretsPath,
@@ -327,6 +328,13 @@ export async function resolveZCodePlugins(
         officialPluginsEnabledByDefault: DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS,
         storageRoot: pluginStorageRoot,
         workingDirectory,
+        workspacePlugins: await resolveWorkspacePluginDiscovery({
+          configResult,
+          env: options.env,
+          logger: options.logger,
+          workingDirectory,
+          workspaceIdentity: options.workspaceIdentity,
+        }),
       },
       { signal: options.pluginPreparation?.signal },
     );
@@ -1068,7 +1076,7 @@ async function configureZCodePluginLocked(options: ConfigureZCodePluginOptions):
     configPath: resolvePluginConfigPath(options, configResult, workingDirectory),
     options: normalizedOptions,
     plugin,
-    // workspace 配置固定写 <workingDirectory>/.zcode/config.json，它的 baseDir 就是 workingDirectory。
+    // workspace 配置固定写 <workingDirectory>/.xcode/config.json，它的 baseDir 就是 workingDirectory。
     scope:
       options.scope === "workspace"
         ? { kind: "workspace", root: workingDirectory }
@@ -1484,10 +1492,10 @@ export function isWorkspacePluginConfigPath(
   if (platform === "win32") {
     return (
       win32.basename(path).toLowerCase() === "config.json" &&
-      win32.basename(win32.dirname(path)).toLowerCase() === ".zcode"
+      win32.basename(win32.dirname(path)).toLowerCase() === ".xcode"
     );
   }
-  return basename(path) === "config.json" && basename(dirname(path)) === ".zcode";
+  return basename(path) === "config.json" && basename(dirname(path)) === ".xcode";
 }
 
 export function resolveMarketplaceRefreshTargetIds(input: {

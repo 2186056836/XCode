@@ -50,6 +50,8 @@ export function serializeRegistryProviderConfig(
             ...(config.access.apiKeyManagementUrl === undefined
               ? {}
               : { apiKeyManagementUrl: config.access.apiKeyManagementUrl }),
+            // XCode fork：apiKeys / keyRotation 只留在 Host 做请求级轮询，
+            // 不随 Registry 下发给 agent；agent 拿到的仍是默认 apiKey 兜底。
           }
         : {
             type: config.access.type,

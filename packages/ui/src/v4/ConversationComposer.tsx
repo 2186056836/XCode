@@ -1,3 +1,4 @@
+import { ComposerStatusRow } from "@/v4/ConversationStatusPanel.js";
 import type { SessionLifecycleSnapshot } from "@zcode/shared";
 import {
   WorkspaceHookPendingIndicator,
@@ -102,7 +103,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog.js";
 import { Spinner } from "@/components/ui/spinner.js";
-import { useComposerVoiceInput, VoiceInputButton } from "@/voice-input/index.js";
+import {
+  useComposerVoiceInput,
+  useVoiceInputShortcut,
+  VoiceInputButton,
+} from "@/voice-input/index.js";
 import { ImagePreviewDialog } from "@/components/ai-elements/image-preview-dialog.js";
 import {
   ChatMediaAttachmentPreviewDialog,
@@ -127,6 +132,11 @@ import {
   isVideoChatComposerAttachment,
   type ChatComposerAttachment,
 } from "@/lib/chatAttachments.js";
+import {
+  resolveAttachmentPreviewKind,
+  type AttachmentPreviewKind,
+} from "@/lib/chatAttachmentMetadata.js";
+import type { OpenAttachmentPreviewSideTabRequest } from "@/lib/workspaceSidePane.js";
 import { resolveChatPlaceholderKey } from "@/lib/chatPlaceholder.js";
 import {
   resolveChatEnterShortcut,
@@ -212,8 +222,8 @@ import {
   recordSentConversationSelections,
 } from "@/lib/conversationSelectionReference.js";
 import { deleteConversationAnnotationWithUndo } from "@/selection-comment/index.js";
-import { ConversationBackgroundWorkTrigger } from "@/v4/composer/ConversationBackgroundWorkTrigger.js";
 import { V4ComposerCuaEntry } from "@/v4/composer/V4ComposerCuaEntry.js";
+import type { ModelConfigSelectGuide } from "@/ModelConfigSelect.js";
 import {
   V4ComposerModeSwitch,
   V4ComposerModelControls,
@@ -379,6 +389,9 @@ function arePromptHistoryEntriesEqual(left: readonly string[], right: readonly s
 }
 
 export interface ConversationComposerProps {
+  statusContent?: ReactNode;
+  queueContent?: ReactNode;
+
   snapshot: ConversationSnapshot | null;
   /** 真实命令已发出、权威输入投影尚未接管；直接消费 projection store，不另存展示状态。 */
   inputPending?: boolean;
@@ -448,10 +461,17 @@ export interface ConversationComposerProps {
    * 竖切多 pane 时由宿主传入 SessionPane.focused，仅焦点 pane 聚焦、后台 pane 不抢焦点。
    */
   autoFocusEnabled?: boolean;
+  /**
+   * 窗口级快捷键（语音输入）是否归本 Composer 处理，由 SessionPane 按事件目标所在的对话区域判定。
+   * 缺省时本 Composer 不响应这类快捷键。
+   */
+  ownsKeyboardShortcut?: (event: KeyboardEvent) => boolean;
   /** 当前 composer 是否运行在手机 Web 远控壳中。 */
   isWebRemoteControl?: boolean;
   workspacePath: string;
   workspaceIdentity?: string;
+  /** 受管 worktree 任务的会话 cwd；Hook 待审核入口据此让设置页按 worktree 发现（D23）。 */
+  worktreeCwd?: string;
   remoteSessionId?: string;
   /** SessionPane 从目标 Host 原子读取的选择事实；Composer 不自行解析 Host。 */
   modelSelectionView?: ModelSelectionView | null;
@@ -499,14 +519,6 @@ export interface ConversationComposerProps {
     mode: "inherit" | "off" | "light" | "standard" | "heavy" | null,
   ) => void;
   onSwitchMode: (mode: string) => void;
-  /** 打开当前 session 的 Status panel，并直达 Running 明细。 */
-  onOpenRunningBackgroundWorks?: () => void;
-  /**
-   * 后台任务入口点击的落点：`"workflow-run"` = 唯一在跑的工作流直达详情页（宿主判定），
-   * 缺省 `"panel"` = 展开状态胶囊。入口据此换 tooltip；行为本身在 onOpenRunningBackgroundWorks 里。
-   */
-  backgroundWorkOpenTarget?: "panel" | "workflow-run";
-  runningSubagentCount?: number;
   /** prepare/configOptions 失败时，custom provider 选择走 workspace recovery 链。 */
   onRecoverCustomModelSelection?: (
     value: string,
@@ -514,6 +526,8 @@ export interface ConversationComposerProps {
   ) => Promise<void> | void;
   /** context usage 面板的 /compact 入口（宿主走 v4 compact 命令）。 */
   onSendCompressionCommand?: (command: string) => void;
+  /** 模型按钮上的一次性引导气泡（如服务端规则切换了草稿模型）。 */
+  modelGuide?: ModelConfigSelectGuide | null;
   /** v4 会话级错误（snapshot.control.lastError），展示在输入框上方。 */
   error?: ZCodeUiError | null;
   onDismissError?: () => void;
@@ -522,6 +536,11 @@ export interface ConversationComposerProps {
   onOpenModelUpgrade?: () => void;
   modelConfigTarget?: ChatErrorBannerModelConfigTarget;
   onOpenCodeViewer?: (source: CodeViewerSource) => void;
+  /**
+   * 附件预览 tab 入口（docs/ui/chat-file-attachments.md「附件预览落点」）。只在有右侧面板的
+   * 布局存在；缺席时（手机远控移动壳）附件继续走弹窗。
+   */
+  onOpenAttachmentPreview?: (request: OpenAttachmentPreviewSideTabRequest) => void;
   /**
    * 是否监听全局「加入对话」事件（workspace file tree / 画板按钮）。
    * 分屏时仅 primary pane 监听，避免一次点击插入两份。
@@ -544,7 +563,7 @@ export interface ConversationComposerProps {
   editBar?: ReactNode;
   /** 点击原消息位置的「正在下方编辑」占位时递增：只聚焦输入框，不滚动。 */
   editFocusRequest?: number;
-  /** 状态条的「对话 + 文件重置」等编辑态动作递增：按当前内容走同一提交流程。 */
+  /** 文件冲突弹窗确认「只重置对话」时递增，按当前内容重新提交。 */
   editSubmitRequest?: number;
   /**
    * 一次提交已被接纳且附件已移交、草稿已结算后回调（scopeId = 提交时的草稿 scope）。
@@ -568,6 +587,9 @@ const WEB_ELEMENT_CONTEXT_IMAGE_OPTIONS: ContextImageAttachmentsOptions<WebEleme
   { toFiles: webElementScreenshotFiles, removeStrategy: "attached" };
 
 function ConversationComposerImpl({
+  statusContent,
+  queueContent,
+
   snapshot,
   inputPending = false,
   lifecycle,
@@ -601,9 +623,11 @@ function ConversationComposerImpl({
   highspeedActivationCardId = null,
   onHighspeedActivationApplied,
   autoFocusEnabled = true,
+  ownsKeyboardShortcut,
   isWebRemoteControl = false,
   workspacePath,
   workspaceIdentity,
+  worktreeCwd,
   remoteSessionId,
   modelSelectionView = null,
   modelSelectionState = MODEL_SELECTION_LOADING_STATE,
@@ -626,17 +650,16 @@ function ConversationComposerImpl({
   onSelectDraftPrefill,
   onSelectDraftObfuscation,
   onSwitchMode,
-  onOpenRunningBackgroundWorks,
-  backgroundWorkOpenTarget = "panel",
-  runningSubagentCount = 0,
   onRecoverCustomModelSelection,
   onSendCompressionCommand,
+  modelGuide = null,
   error,
   onDismissError,
   onOpenModelSettings,
   onOpenModelUpgrade,
   modelConfigTarget = "local",
   onOpenCodeViewer,
+  onOpenAttachmentPreview,
   listenAddToChatEvents = true,
   externalTextInsertRequest = null,
   onExternalTextInsertApplied,
@@ -770,12 +793,23 @@ function ConversationComposerImpl({
   const pendingShareContext = activeShareContext?.status === "pending" ? activeShareContext : null;
   const inputApiRef = useRef<LexicalChatInputHandle | null>(null);
   // 语音输入只在桌面本机可用（docs/chat/composer-voice-input.md）；手机远控不显示。
+  // 输入框不可用（禁用，或被审批/问答卡片隐藏）时语音输入一起不可用：按钮禁用、快捷键不注册、
+  // 进行中的录音取消。按钮、快捷键与 hook 共用这一个值。
+  const voiceInputBlocked = disabled || blockingRequestId !== null;
   const voiceInput = useComposerVoiceInput({
     inputApiRef,
     sessionId,
     enabled: !isWebRemoteControl,
+    blocked: voiceInputBlocked,
   });
   const settleVoiceInput = voiceInput.settle;
+  const voiceInputShortcut = useVoiceInputShortcut({
+    enabled: voiceInput.available && remoteAvailable && !voiceInputBlocked,
+    ownsEvent: ownsKeyboardShortcut,
+    inputApiRef,
+    state: voiceInput.state,
+    toggle: voiceInput.toggle,
+  });
   const composerMountedRef = useRef(true);
   useEffect(() => {
     composerMountedRef.current = true;
@@ -913,9 +947,10 @@ function ConversationComposerImpl({
   );
   const [attachmentPreviewIndex, setAttachmentPreviewIndex] = useState(0);
   const [attachmentPreviewOpen, setAttachmentPreviewOpen] = useState(false);
-  const [pdfAttachmentPreview, setPdfAttachmentPreview] =
+  // 无右侧面板时 PDF 与文本附件共用的预览弹窗。
+  const [fileAttachmentPreview, setFileAttachmentPreview] =
     useState<ChatMediaAttachmentPreviewTarget | null>(null);
-  const [pdfAttachmentPreviewOpen, setPdfAttachmentPreviewOpen] = useState(false);
+  const [fileAttachmentPreviewOpen, setFileAttachmentPreviewOpen] = useState(false);
   const attachmentPreviewTitle = intl.formatMessage({
     id: "chat.attachments.preview.open",
   });
@@ -1133,12 +1168,17 @@ function ConversationComposerImpl({
     pendingFocusRef.current = false;
     // 程序性聚焦与用户点击输入框会触发同一个 DOM focus 事件；置位后由 handleEditorFocus
     // 消费，避免把「切会话 / 挂载回焦 / 上下文块移除后回焦」误报成 send_input_focus。
-    programmaticFocusRef.current = true;
+    const focusInput = () => {
+      // 连接恢复可能晚于用户打开 Git 等浮层；旧聚焦意图不能抢焦点并触发浮层外部关闭。
+      if (document.activeElement?.closest('[data-slot="popover-content"], [role="dialog"]')) return;
+      programmaticFocusRef.current = true;
+      inputApiRef.current?.focus();
+    };
     // Lexical root 可能晚一帧就绪，聚焦排到下一帧（与草稿回填同款时序）。
     if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(() => inputApiRef.current?.focus());
+      requestAnimationFrame(focusInput);
     } else {
-      inputApiRef.current.focus();
+      focusInput();
     }
   }, []);
   const requestComposerFocus = useCallback(() => {
@@ -1190,7 +1230,7 @@ function ConversationComposerImpl({
 
   // 最近一次已把草稿载入 Lexical 的 edit scope；只用于编辑态顶部内容的显示时机。
   const [appliedDraftScopeId, setAppliedDraftScopeId] = useState<string | null>(null);
-  // scope 切换：先落旧 scope 草稿，再恢复新 scope（editorStateJson 优先，退纯文本）。
+  // scope 切换时同步完成正文归属交接（editorStateJson 优先，退纯文本）。
   useEffect(() => {
     const previousTarget = draftTargetRef.current;
     const targetChanged =
@@ -1256,15 +1296,27 @@ function ConversationComposerImpl({
       );
     };
     let unsubscribeSettled: (() => void) | null = null;
+    const scheduledRevision = contentRevisionRef.current;
+    // CR-01：复用编辑器还留着 A 的正文时，不能先把保存目标改为 B 再等一帧。
+    // 已就绪的跨 scope 编辑器在子编辑器 API 就绪后同步恢复正文和 Undo；首次挂载仍沿用恢复帧。
+    const restoreSynchronously =
+      editorDraftScopeTokenRef.current !== composerDraftScopeToken && Boolean(inputApiRef.current);
     const applyDraft = () => {
       const api = inputApiRef.current;
-      if (api) restoreDraftInto(api);
+      // Bug 根因：输入框已可编辑，但旧草稿在下一帧才回填，晚到的空草稿会覆盖新输入。
+      // 沿用正文版本号使旧恢复作废；当前输入继续由编辑器和原保存链路持有。
+      const editedSinceScheduled =
+        editorDraftScopeTokenRef.current === composerDraftScopeToken &&
+        contentRevisionRef.current !== scheduledRevision;
+      if (api && !editedSinceScheduled) restoreDraftInto(api);
+      if (api && editedSinceScheduled) editorDraftScopeTokenRef.current = composerDraftScopeToken;
       // 与草稿正文同一帧显示编辑态顶部内容（见 editPresentationReady）；输入框未就绪时
       // 没有正文可等，也必须放行，否则编辑态状态条（含「取消」）不会出现。
       if (isComposerEditScopeId(draftScopeId)) {
-        flushSync(() => setAppliedDraftScopeId(draftScopeId));
+        if (restoreSynchronously) setAppliedDraftScopeId(draftScopeId);
+        else flushSync(() => setAppliedDraftScopeId(draftScopeId));
       }
-      if (!api) return;
+      if (!api || editedSinceScheduled) return;
       // Bug 根因（R3A-B-07）：ACK 丢失时传输先 reject，提交正文被恢复回草稿；随即断连让
       // SessionPane 连同本组件卸载，闭包里的结算订阅一起消失。重连重挂后正文从草稿回填，
       // 权威 projection 到达却无人清空，用户再点发送就重复归属。这里在回填后向模块级账本
@@ -1292,7 +1344,7 @@ function ConversationComposerImpl({
       requestComposerFocus();
     };
     // Lexical root 可能晚一帧就绪；draft 恢复排到下一帧（与旧 initialValue 回填同款时序）。
-    if (typeof requestAnimationFrame === "function") {
+    if (!restoreSynchronously && typeof requestAnimationFrame === "function") {
       const frame = requestAnimationFrame(applyDraft);
       return () => {
         cancelAnimationFrame(frame);
@@ -2220,10 +2272,57 @@ function ConversationComposerImpl({
     }
     return [...media, ...files];
   }, [composerAttachments]);
+  // Bug 原因：普通文本文件过去在输入框里点击无反应。右侧文件预览能显示的附件在有右侧面板时开
+  // 附件预览 tab，并把 Blob 交给 tab：tab 与输入框 objectUrl 生命周期脱钩（发送或删除附件
+  // 会 revoke 输入框的 URL）。无右侧面板（手机远控移动壳）时继续用弹窗。
+  const openComposerAttachmentPreview = useCallback(
+    async (attachment: (typeof composerAttachments)[number], kind: AttachmentPreviewKind) => {
+      try {
+        const objectUrl = attachment.objectUrl ?? "";
+        if (onOpenAttachmentPreview) {
+          onOpenAttachmentPreview({
+            filename: attachment.filename,
+            mediaType: attachment.mimeType,
+            ...(attachment.localPath ? { localPath: attachment.localPath } : {}),
+            source: attachment.localPath
+              ? // Bug 原因：桌面文件选择器加入的 html/md 等非图片附件只保留本机路径、没有 File
+                // （useComposerAttachments 的 createChatComposerPathAttachment），读不到内容，过去在输入框里
+                // 只能不可点。有本机路径时一律按路径读取磁盘上的真实文件，不依赖 File 是否带内容。
+                { kind: "composer", attachmentId: attachment.id, localPath: attachment.localPath }
+              : attachment.file || objectUrl.startsWith("blob:")
+                ? {
+                    kind: "composer",
+                    attachmentId: attachment.id,
+                    // session-owned 媒体没有 File，只有读回后创建的 Blob URL，从中取回 Blob。
+                    blob: attachment.file ?? (await (await fetch(objectUrl)).blob()),
+                  }
+                : // 编辑态 Desktop 本地视频是已授权的 zcode-media URL：直接交给 tab，
+                  // 避免把大视频整份读进 renderer 内存。
+                  { kind: "composer", attachmentId: attachment.id, url: objectUrl },
+          });
+          return;
+        }
+        if (kind !== "text" || !attachment.file) return;
+        setFileAttachmentPreview({
+          filename: attachment.filename,
+          mediaType: "text/plain",
+          textContent: await attachment.file.text(),
+        });
+        setFileAttachmentPreviewOpen(true);
+      } catch (error) {
+        logger.warn("[v4-composer] 读取输入框附件预览失败", error);
+      }
+    },
+    [onOpenAttachmentPreview],
+  );
   const composerMediaPreviewItems = useMemo(
     () =>
       composerAttachments.flatMap((attachment) =>
-        attachment.objectUrl && isMediaChatComposerAttachment(attachment)
+        attachment.objectUrl &&
+        // 有右侧面板时视频在 tab 里打开，gallery 只留图片。
+        (onOpenAttachmentPreview
+          ? isImageChatComposerAttachment(attachment)
+          : isMediaChatComposerAttachment(attachment))
           ? [
               {
                 alt: attachment.filename,
@@ -2234,7 +2333,7 @@ function ConversationComposerImpl({
             ]
           : [],
       ),
-    [composerAttachments],
+    [composerAttachments, onOpenAttachmentPreview],
   );
   // 隐藏的元素截图不进 DOM 附件行；在输入框根节点上留「文件名:上传状态」，E2E 据此判断截图是否就绪
   const hiddenElementScreenshotsMarker = useMemo(
@@ -2282,6 +2381,20 @@ function ConversationComposerImpl({
                 Boolean(attachment.objectUrl) && isImageChatComposerAttachment(attachment);
               const canPreviewVideoAttachment = Boolean(attachment.objectUrl) && isVideoAttachment;
               const canPreviewPdfAttachment = Boolean(attachment.objectUrl) && isPdfAttachment;
+              const previewKind = isClipboardTextAttachment
+                ? null
+                : resolveAttachmentPreviewKind({
+                    filename: attachment.filename,
+                    mimeType: attachment.mimeType,
+                  });
+              // 桌面文件选择器加入的非图片附件只有本机路径、没有 File，tab 按路径读取。
+              const opensInSidePane = Boolean(
+                onOpenAttachmentPreview &&
+                previewKind &&
+                (attachment.file || attachment.objectUrl || attachment.localPath),
+              );
+              const canPreviewTextAttachment =
+                !onOpenAttachmentPreview && previewKind === "text" && Boolean(attachment.file);
               const fileDisplayDescriptor = resolveFileDisplayDescriptor(
                 attachment.localPath ?? attachment.filename,
               );
@@ -2352,34 +2465,42 @@ function ConversationComposerImpl({
                   // 图片与视频统一按添加顺序进入发送前 gallery，
                   // 保证同一组媒体可以连续导航。
                   onOpen={
-                    canPreviewImageAttachment || canPreviewVideoAttachment
-                      ? () => {
-                          const previewIndex = composerMediaPreviewItems.findIndex(
-                            (item) => item.src === attachment.objectUrl,
-                          );
-                          if (previewIndex < 0) return;
-                          setAttachmentPreviewIndex(previewIndex);
-                          setAttachmentPreviewOpen(true);
-                        }
-                      : canPreviewPdfAttachment
+                    opensInSidePane && previewKind
+                      ? () => void openComposerAttachmentPreview(attachment, previewKind)
+                      : canPreviewImageAttachment || canPreviewVideoAttachment
                         ? () => {
-                            setPdfAttachmentPreview({
-                              filename: attachment.filename,
-                              mediaType: "application/pdf",
-                              url: attachment.objectUrl,
-                            });
-                            setPdfAttachmentPreviewOpen(true);
+                            const previewIndex = composerMediaPreviewItems.findIndex(
+                              (item) => item.src === attachment.objectUrl,
+                            );
+                            if (previewIndex < 0) return;
+                            setAttachmentPreviewIndex(previewIndex);
+                            setAttachmentPreviewOpen(true);
                           }
-                        : undefined
+                        : canPreviewPdfAttachment
+                          ? () => {
+                              setFileAttachmentPreview({
+                                filename: attachment.filename,
+                                mediaType: "application/pdf",
+                                url: attachment.objectUrl,
+                              });
+                              setFileAttachmentPreviewOpen(true);
+                            }
+                          : canPreviewTextAttachment
+                            ? () => void openComposerAttachmentPreview(attachment, "text")
+                            : undefined
                   }
                   openLabel={
-                    canPreviewVideoAttachment
+                    canPreviewVideoAttachment || (opensInSidePane && previewKind === "video")
                       ? videoAttachmentPreviewTitle
                       : canPreviewImageAttachment
                         ? attachmentPreviewTitle
-                        : canPreviewPdfAttachment
+                        : canPreviewPdfAttachment || (opensInSidePane && previewKind === "pdf")
                           ? intl.formatMessage({ id: "chat.attachments.preview.openPdf" })
-                          : undefined
+                          : opensInSidePane && previewKind === "office"
+                            ? intl.formatMessage({ id: "chat.attachments.preview.openFile" })
+                            : opensInSidePane || canPreviewTextAttachment
+                              ? intl.formatMessage({ id: "chat.attachments.preview.openText" })
+                              : undefined
                   }
                 >
                   <div
@@ -2611,6 +2732,8 @@ function ConversationComposerImpl({
     pluginUiContexts,
     pptxElementReferences,
     onOpenCodeViewer,
+    onOpenAttachmentPreview,
+    openComposerAttachmentPreview,
     openPptxElementReference,
     draftScopeIdProp,
     rootDraftScopeKey,
@@ -2714,6 +2837,7 @@ function ConversationComposerImpl({
               onSwitchMode={onSwitchMode}
               onRecoverCustomModelSelection={onRecoverCustomModelSelection}
               onSendCompressionCommand={onSendCompressionCommand}
+              modelGuide={modelGuide}
             />
           </span>
         ) : null}
@@ -2723,6 +2847,8 @@ function ConversationComposerImpl({
             onToggle={voiceInput.toggle}
             subscribeLevel={voiceInput.subscribeLevel}
             permissionGuide={voiceInput.permissionGuide}
+            shortcut={voiceInputShortcut}
+            disabled={voiceInputBlocked}
           />
         ) : null}
         {showStopControl ? (
@@ -2772,6 +2898,8 @@ function ConversationComposerImpl({
       voiceInput.toggle,
       voiceInput.subscribeLevel,
       voiceInput.permissionGuide,
+      voiceInputShortcut,
+      voiceInputBlocked,
       composerUsage,
       disabled,
       modelSelectionPending,
@@ -2797,6 +2925,7 @@ function ConversationComposerImpl({
       onRecoverCustomModelSelection,
       onSendCompressionCommand,
       onSwitchMode,
+      modelGuide,
       pending,
       provider,
       modifierTooltip,
@@ -2815,12 +2944,11 @@ function ConversationComposerImpl({
     ],
   );
 
-  // 左下：模式选择 + CUA 入口 + 当前 session 后台任务入口。followupMode 由 app 设置页同步到 CLI，
+  // 左下：模式选择 + Hook / MCP + CUA 入口。followupMode 由 app 设置页同步到 CLI，
   // 不在 composer 暴露局部开关；后台入口只消费同一 snapshot，不维护第二份任务状态。
   // memo 捕获整个 snapshot 会让共享词法环境中的稳定发送回调也持有旧历史；只捕获展示字段。
   const workspaceHookAdmission = snapshot?.workspaceHookAdmission;
   const workspaceMcpAdmission = snapshot?.workspaceMcpAdmission;
-  const backgroundWorks = snapshot?.backgroundWorks;
   const leadingActionsNode = useMemo(
     () => (
       <>
@@ -2840,6 +2968,7 @@ function ConversationComposerImpl({
             sessionId={sessionId}
             workspacePath={workspacePath}
             workspaceIdentity={workspaceIdentity}
+            worktreeCwd={worktreeCwd}
             admission={workspaceHookAdmission}
           />
         ) : null}
@@ -2866,12 +2995,6 @@ function ConversationComposerImpl({
           isWebRemoteControl={isWebRemoteControl}
           currentSessionBusy={canStop}
         />
-        <ConversationBackgroundWorkTrigger
-          backgroundWorks={backgroundWorks ?? []}
-          runningSubagentCount={runningSubagentCount}
-          onOpen={onOpenRunningBackgroundWorks}
-          openTarget={backgroundWorkOpenTarget}
-        />
       </>
     ),
     [
@@ -2882,24 +3005,22 @@ function ConversationComposerImpl({
       draftConfig,
       handleConfigPickerOpenChange,
       isWebRemoteControl,
-      backgroundWorkOpenTarget,
-      onOpenRunningBackgroundWorks,
       onSwitchMode,
       provider,
       remoteSessionId,
-      runningSubagentCount,
       sessionId,
       workspaceHookAdmission,
       workspaceMcpAdmission,
-      backgroundWorks,
       workspaceIdentity,
       workspacePath,
+      worktreeCwd,
     ],
   );
   const isBlockedByInteraction = blockingRequestId !== null;
 
   // v4 pendingInteractions 是 bottom dock 阻塞态；composer 必须保留挂载，
   // 只在视觉和可访问树中隐藏，避免权限/问答卡片出现时丢失草稿和编辑器内部状态。
+
   return (
     // 外层 bottom dock 负责 sticky 与横向主列宽度；composer 自身组织错误提示与输入壳。
     // centered（居中草稿布局，m5）：收窄 max-w-2xl（旧
@@ -2934,6 +3055,7 @@ function ConversationComposerImpl({
         <div className="mb-6 w-full shrink-0">
           <ChatErrorBanner
             error={visibleError}
+            feedbackSessionId={sessionId}
             remoteKind={
               remoteKind?.kind === "workspace" ? remoteKind.remoteTarget?.kind : undefined
             }
@@ -2959,19 +3081,22 @@ function ConversationComposerImpl({
       ) : null}
       {initialization?.status === "failed" ? (
         // 初始化中只限制执行，不额外显示提示；失败时才显示错误和重试。
-        // 状态条悬在可滚动正文上方；必须使用不透明 card，避免历史文字透入错误提示。
+        // 与会话错误共用视觉规格，初始化失败仍独立保留原重试回调。
         <div
           data-testid="v4-session-initialization"
           role="alert"
-          className="mb-2 flex w-full flex-wrap items-center gap-2 rounded-lg border border-card-border bg-card px-3 py-2 text-ui-base text-foreground-subtle"
+          className="mb-2 flex w-full flex-wrap items-center gap-2 rounded-xl border-[0.5px] border-border bg-surface backdrop-blur-md py-2 pl-3 pr-2 text-ui-base text-foreground"
         >
-          <span className="min-w-0 flex-1">
-            {intl.formatMessage({ id: "chat.initialization.failed" })}
-          </span>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <InfoIcon aria-hidden="true" className="size-4 shrink-0" />
+            <span className="min-w-0 truncate font-medium">
+              {intl.formatMessage({ id: "chat.initialization.failed" })}
+            </span>
+          </div>
           {onRetryInitialization ? (
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
               size="sm"
               data-testid="v4-session-initialization-retry"
               onClick={onRetryInitialization}
@@ -2981,6 +3106,15 @@ function ConversationComposerImpl({
           ) : null}
         </div>
       ) : null}
+      {/* 与横幅实际渲染条件一致，仅隐藏入口，不清除任务状态。 */}
+      {statusContent && !visibleError && initialization?.status !== "failed" ? (
+        <ComposerStatusRow key={JSON.stringify([workspaceIdentity, workspacePath, sessionId])}>
+          {statusContent}
+        </ComposerStatusRow>
+      ) : null}
+      {/* 队列的负下边距用于衔接输入框；必须紧邻输入框，避免遮挡状态胶囊。 */}
+      {queueContent}
+
       <div
         data-composer-element-screenshots={hiddenElementScreenshotsMarker || undefined}
         data-highspeed-composer={highspeedCard ? "true" : undefined}
@@ -3099,11 +3233,11 @@ function ConversationComposerImpl({
         open={attachmentPreviewOpen}
       />
       <ChatMediaAttachmentPreviewDialog
-        attachment={pdfAttachmentPreview}
-        open={pdfAttachmentPreviewOpen}
+        attachment={fileAttachmentPreview}
+        open={fileAttachmentPreviewOpen}
         onOpenChange={(open) => {
-          setPdfAttachmentPreviewOpen(open);
-          if (!open) setPdfAttachmentPreview(null);
+          setFileAttachmentPreviewOpen(open);
+          if (!open) setFileAttachmentPreview(null);
         }}
       />
       <Dialog
